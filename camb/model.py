@@ -834,10 +834,14 @@ class CAMBparams(F2003Class):
             if cosmomc_theta and thetastar:
                 raise CAMBError("Cannot set both cosmomc_theta and thetastar")
 
+            # EFTCAMB MOD START
+            min_H0 = 100 * np.sqrt(ombh2 + omnuh2 + omnuh2_sterile + omch2)
+            min_H0 = 1.1 * min_H0  # just to make sure we are safely above the limit
+            _H0_thmin = max(theta_H0_range[0], min_H0)
             self.set_H0_for_theta(
                 cosmomc_theta or thetastar,
                 cosmomc_approx=cosmomc_theta is not None,
-                theta_H0_range=theta_H0_range,
+                theta_H0_range=(_H0_thmin, theta_H0_range[1]),
                 setter_H0=setter_H0,
             )
 

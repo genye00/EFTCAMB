@@ -28,6 +28,22 @@ jobs:
         with:
           python-version: "3.x"
 
+      # EFTCAMB MOD START
+      # install lapack and blas library
+      - name: Install BLAS and LAPACK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libblas-dev liblapack-dev
+      # EFTCAMB MOD END
+
+      # EFTCAMB MOD START
+      # install lapack and blas library
+      - name: Install BLAS and LAPACK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libblas-dev liblapack-dev
+      # EFTCAMB MOD END
+
       - name: Install dependencies and build module
         run: |
           python --version
@@ -47,14 +63,6 @@ jobs:
             upload=true
           fi
           echo "upload=${upload}" >> "${GITHUB_OUTPUT}"
-
-      # EFTCAMB MOD START
-      # install lapack and blas library
-      - name: Install BLAS and LAPACK
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libblas-dev liblapack-dev
-      # EFTCAMB MOD END
 
       - name: Run Build and Test Script
         run: python fortran/tests/run_tests.py --reference_branch v2 --verbose_diff_output
