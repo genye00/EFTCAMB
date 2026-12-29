@@ -1,4 +1,4 @@
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 !
 ! This file is part of EFTCAMB.
 !
@@ -11,25 +11,26 @@
 ! The full text of the license can be found in the file eftcamb/LICENSE at
 ! the top level of the EFTCAMB distribution.
 !
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 
 !> @file 04p015_axion_potential.f90
 !! This file contains the definition of the cosine potential for Axions defined as:
 !! f(x) = f0*( 1 -Cos(alpha*x) )^n
 !! Inherits from parametrized_function_1D.
 
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 !> This module contains the definition of the cosine potential for Axions defined as:
 !! f(x) = f0*( 1 -Cos(alpha*x) )^n
 !! Inherits from parametrized_function_1D.
 
 !> @author Marco Raveri
 
-module EFTCAMB_axion_parametrizations_1D
+    module EFTCAMB_axion_parametrizations_1D
 
     use precision
+    use config, only: GlobalError, error_unsupported_params
     use MpiUtils
-    use constants, only : const_pi, const_twopi, const_fourpi
+    use constants, only: const_pi, const_twopi, const_fourpi
     use EFT_def
     use EFTCAMB_mixed_algorithms
     use EFTCAMB_rootfind
@@ -45,31 +46,40 @@ module EFTCAMB_axion_parametrizations_1D
 
     ! ---------------------------------------------------------------------------------------------
     !> Type containing the Axion potential parametrization. Inherits from parametrized_function_1D.
-    type, extends ( parametrized_function_1D ) :: axion_parametrization_1D
+    type, extends (parametrized_function_1D) :: axion_parametrization_1D
 
-        real(dl)                           :: f0           !< amplitude of the potential
-        real(dl)                           :: alpha        !< frequency of the cosine
-        real(dl)                           :: n            !< exponent of the cosine
+        real(dl) :: f0           !< amplitude of the potential
+        real(dl) :: alpha        !< frequency of the cosine
+        real(dl) :: n            !< exponent of the cosine
 
     contains
 
-        ! utility functions:
-        procedure :: set_param_number      => Axion1DSetParamNumber      !< subroutine that sets the number of parameters of the Axion function.
-        procedure :: init_parameters       => Axion1DInitParams          !< subroutine that initializes the function parameters based on the values found in an input array.
-        procedure :: parameter_value       => Axion1DParameterValues     !< subroutine that returns the value of the function i-th parameter.
-        procedure :: feedback              => Axion1DFeedback            !< subroutine that prints to screen the informations about the function.
+    ! utility functions:
+    !< subroutine that sets the number of parameters of the Axion function.
+    procedure :: set_param_number => Axion1DSetParamNumber
+    !< subroutine that initializes the function parameters based on the values found in an input array.
+    procedure :: init_parameters => Axion1DInitParams
+    !< subroutine that returns the value of the function i-th parameter.
+    procedure :: parameter_value => Axion1DParameterValues
+    !< subroutine that prints to screen the informations about the function.
+    procedure :: feedback => Axion1DFeedback
 
-        ! evaluation procedures:
-        procedure :: value                 => Axion1DValue               !< function that returns the value of the Axion.
-        procedure :: first_derivative      => Axion1DFirstDerivative     !< function that returns the first derivative of the Axion.
-        procedure :: second_derivative     => Axion1DSecondDerivative    !< function that returns the second derivative of the Axion.
-        procedure :: third_derivative      => Axion1DThirdDerivative     !< function that returns the third derivative of the Axion.
-        procedure :: fourth_derivative     => Axion1DFourthDerivative    !< function that returns the fourth derivative of the Axion.
-        procedure :: integral              => Axion1DIntegral            !< function that returns the strange integral that we need for w_DE.
+    ! evaluation procedures:
+    procedure :: value => Axion1DValue               !< function that returns the value of the Axion.
+    !< function that returns the first derivative of the Axion.
+    procedure :: first_derivative => Axion1DFirstDerivative
+    !< function that returns the second derivative of the Axion.
+    procedure :: second_derivative => Axion1DSecondDerivative
+    !< function that returns the third derivative of the Axion.
+    procedure :: third_derivative => Axion1DThirdDerivative
+    !< function that returns the fourth derivative of the Axion.
+    procedure :: fourth_derivative => Axion1DFourthDerivative
+    !< function that returns the strange integral that we need for w_DE.
+    procedure :: integral => Axion1DIntegral
 
     end type axion_parametrization_1D
 
-contains
+    contains
 
     ! ---------------------------------------------------------------------------------------------
     ! Implementation of the Axion parametrization.
@@ -77,194 +87,204 @@ contains
 
     ! ---------------------------------------------------------------------------------------------
     !> Subroutine that sets the number of parameters of the Axion expansion parametrization.
-    subroutine Axion1DSetParamNumber( self )
+    subroutine Axion1DSetParamNumber(self)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)  :: self       !< the base class
+    class(axion_parametrization_1D) :: self       !< the base class
 
-        ! initialize the number of parameters:
-        self%parameter_number = 3
+    ! initialize the number of parameters:
+    self%parameter_number = 3
 
     end subroutine Axion1DSetParamNumber
 
     ! ---------------------------------------------------------------------------------------------
     !> Subroutine that initializes the function parameters based on the values found in an input array.
-    subroutine Axion1DInitParams( self, array )
+    subroutine Axion1DInitParams(self, array)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)                        :: self   !< the base class.
-        real(dl), dimension(self%parameter_number), intent(in)  :: array  !< input array with the values of the parameters.
+    class(axion_parametrization_1D)                        :: self   !< the base class.
+    real(dl), dimension(self%parameter_number), intent(in) :: array  !< input array with the values of the parameters.
 
-        integer  :: ind
+    integer :: ind
 
-        ! write parameters in:
-        self%f0      = array(1)
-        self%alpha   = array(2)
-        self%n       = array(3)
+    ! write parameters in:
+    self%f0 = array(1)
+    self%alpha = array(2)
+    self%n = array(3)
 
     end subroutine Axion1DInitParams
 
     ! ---------------------------------------------------------------------------------------------
     !> Subroutine that returns the value of the function i-th parameter.
-    subroutine Axion1DParameterValues( self, i, value )
+    subroutine Axion1DParameterValues(self, i, value)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)    :: self        !< the base class
-        integer     , intent(in)            :: i           !< The index of the parameter
-        real(dl)    , intent(out)           :: value       !< the output value of the i-th parameter
+    class(axion_parametrization_1D) :: self        !< the base class
+    integer, intent(in)   :: i           !< The index of the parameter
+    real(dl), intent(out) :: value       !< the output value of the i-th parameter
 
-        if ( i == 1 ) then
-            value = self%f0
-        else if ( i == 2 ) then
-            value = self%alpha
-        else if ( i == 3 ) then
-            value = self%n
-        else
-            write(*,*) 'Illegal index for parameter_names.'
-            write(*,*) 'Maximum value is:', self%parameter_number
-            call MpiStop('EFTCAMB error')
-        end if
+    if (i == 1) then
+        value = self%f0
+    else if (i == 2) then
+        value = self%alpha
+    else if (i == 3) then
+        value = self%n
+    else
+        write(*, *) 'Illegal index for parameter_names.'
+        write(*, *) 'Maximum value is:', self%parameter_number
+        call GlobalError('EFTCAMB error: illegal parameter index in Axion1DParameterValues', &
+            error_unsupported_params)
+        value = 0._dl
+        return
+    end if
 
     end subroutine Axion1DParameterValues
 
     ! ---------------------------------------------------------------------------------------------
     !> Subroutine that prints to screen the informations about the function.
-    subroutine Axion1DFeedback( self, print_params )
+    subroutine Axion1DFeedback(self, print_params)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)        :: self         !< the base class
-        logical, optional                       :: print_params !< optional flag that decised whether to print numerical values
-                                                                !! of the parameters.
+    class(axion_parametrization_1D)     :: self         !< the base class
+    logical, optional                   :: print_params !< optional flag that decised whether to print numerical values
+    !! of the parameters.
 
-        integer                                 :: i
-        real(dl)                                :: param_value
-        character(len=EFT_names_max_length)     :: param_name
-        logical                                 :: print_params_temp
+    integer                             :: i
+    real(dl)                            :: param_value
+    character(len=EFT_names_max_length) :: param_name
+    logical                             :: print_params_temp
 
-        if ( present(print_params) ) then
-            print_params_temp = print_params
-        else
-            print_params_temp = .True.
-        end if
+    if (present(print_params)) then
+        print_params_temp = print_params
+    else
+        print_params_temp = .true.
+    end if
 
-        write(*,'(a,a)')      'Axion parametrization: ', self%name
+    write(*, '(a,a)')      'Axion parametrization: ', self%name
 
-        if ( print_params_temp ) then
-            do i=1, self%parameter_number
-                call self%parameter_names( i, param_name  )
-                call self%parameter_value( i, param_value )
-                write(*,'(a23,a,F12.6)') param_name, '=', param_value
-            end do
-        end if
+    if (print_params_temp) then
+        do i = 1, self%parameter_number
+            call self%parameter_names(i, param_name)
+            call self%parameter_value(i, param_value)
+            write(*, '(a23,a,F12.6)') param_name, '=', param_value
+        end do
+    end if
 
     end subroutine Axion1DFeedback
 
     ! ---------------------------------------------------------------------------------------------
     !> Function that returns the value of the function in the scale factor.
-    function Axion1DValue( self, x, eft_cache )
+    function Axion1DValue(self, x, eft_cache)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)                   :: self      !< the base class
-        real(dl), intent(in)                               :: x         !< the input scale factor
-        type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
-        real(dl) :: Axion1DValue                                      !< the output value
+    class(axion_parametrization_1D) :: self      !< the base class
+    real(dl), intent(in)            :: x         !< the input scale factor
+    type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
+    real(dl) :: Axion1DValue                                      !< the output value
 
-        Axion1DValue = self%f0*( 1._dl -Cos( self%alpha*x ) )**self%n
+    Axion1DValue = self%f0*(1._dl - cos(self%alpha*x))**self%n
 
     end function Axion1DValue
 
     ! ---------------------------------------------------------------------------------------------
     !> Function that returns the value of the first derivative, wrt scale factor, of the function.
-    function Axion1DFirstDerivative( self, x, eft_cache )
+    function Axion1DFirstDerivative(self, x, eft_cache)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)                   :: self      !< the base class
-        real(dl), intent(in)                               :: x         !< the input scale factor
-        type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
-        real(dl) :: Axion1DFirstDerivative                            !< the output value
+    class(axion_parametrization_1D) :: self      !< the base class
+    real(dl), intent(in)            :: x         !< the input scale factor
+    type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
+    real(dl) :: Axion1DFirstDerivative                            !< the output value
 
-        Axion1DFirstDerivative = self%f0*self%n*self%alpha*(1._dl -Cos( self%alpha*x ))**(self%n-1._dl)*Sin(self%alpha*x)
+    Axion1DFirstDerivative = self%f0*self%n*self%alpha*(1._dl - cos(self%alpha*x))**(self%n - 1._dl)*sin(self%alpha*x)
 
     end function Axion1DFirstDerivative
 
     ! ---------------------------------------------------------------------------------------------
     !> Function that returns the second derivative of the function.
-    function Axion1DSecondDerivative( self, x, eft_cache )
+    function Axion1DSecondDerivative(self, x, eft_cache)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)                   :: self      !< the base class
-        real(dl), intent(in)                               :: x         !< the input scale factor
-        type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
-        real(dl) :: Axion1DSecondDerivative                           !< the output value
+    class(axion_parametrization_1D) :: self      !< the base class
+    real(dl), intent(in)            :: x         !< the input scale factor
+    type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
+    real(dl) :: Axion1DSecondDerivative                           !< the output value
 
-        Axion1DSecondDerivative = self%n*self%f0*self%alpha**2*( 1._dl-Cos(x*self%alpha))**(self%n-1._dl)*Cos(x*self%alpha) &
-            & +(-1._dl+self%n)*self%n*self%f0*self%alpha**2*(1._dl-Cos(x*self%alpha))**(-2._dl+self%n)*Sin(x*self%alpha)**2
+    Axion1DSecondDerivative = self%n*self%f0*self%alpha**2*(1._dl - cos(x*self%alpha))**(self%n - 1._dl)* &
+        cos(x*self%alpha) + (-1._dl + self%n)*self%n*self%f0*self%alpha**2*(1._dl - cos(x*self%alpha))** &
+        (-2._dl + self%n)*sin(x*self%alpha)**2
 
     end function Axion1DSecondDerivative
 
     ! ---------------------------------------------------------------------------------------------
     !> Function that returns the third derivative of the function.
-    function Axion1DThirdDerivative( self, x, eft_cache )
+    function Axion1DThirdDerivative(self, x, eft_cache)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)                   :: self      !< the base class
-        real(dl), intent(in)                               :: x         !< the input scale factor
-        type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
-        real(dl) :: Axion1DThirdDerivative                            !< the output value
+    class(axion_parametrization_1D) :: self      !< the base class
+    real(dl), intent(in)            :: x         !< the input scale factor
+    type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
+    real(dl) :: Axion1DThirdDerivative                            !< the output value
 
-        Axion1DThirdDerivative = -(self%n*self%f0*self%alpha**3*(1._dl-Cos(x*self%alpha))**(self%n-1._dl)*Sin(x*self%alpha)) &
-            & +3._dl*(-1._dl+self%n)*self%n*self%f0*self%alpha**3*(1._dl-Cos(x*self%alpha))**(-2._dl+self%n)*Cos(x*self%alpha)*Sin(x*self%alpha) &
-            & +(-2._dl+self%n)*(-1._dl+self%n)*self%n*self%f0*self%alpha**3*(1._dl-Cos(x*self%alpha))**(-3._dl+self%n)*Sin(x*self%alpha)**3
+    Axion1DThirdDerivative = -(self%n*self%f0*self%alpha**3*(1._dl - cos(x*self%alpha))**(self%n - 1._dl)* &
+        sin(x*self%alpha)) + 3._dl*(-1._dl + self%n)*self%n*self%f0*self%alpha**3*(1._dl - cos(x*self%alpha))** &
+        (-2._dl + self%n)*cos(x*self%alpha)*sin(x*self%alpha) + &
+        (-2._dl + self%n)*(-1._dl + self%n)*self%n*self%f0*self%alpha**3*(1._dl - cos(x*self%alpha))** &
+        (-3._dl + self%n)*sin(x*self%alpha)**3
 
     end function Axion1DThirdDerivative
 
     ! ---------------------------------------------------------------------------------------------
     !> Function that returns the fourth derivative of the function.
-    function Axion1DFourthDerivative( self, x, eft_cache )
+    function Axion1DFourthDerivative(self, x, eft_cache)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)                   :: self      !< the base class
-        real(dl), intent(in)                               :: x         !< the input scale factor
-        type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
-        real(dl) :: Axion1DFourthDerivative                            !< the output value
+    class(axion_parametrization_1D) :: self      !< the base class
+    real(dl), intent(in)            :: x         !< the input scale factor
+    type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
+    real(dl) :: Axion1DFourthDerivative                            !< the output value
 
-        Axion1DFourthDerivative = 0._dl
+    real(dl) :: u, s, c
 
-        !<2._dl*self%alpha**4*self%n*(Sin(self%alpha*x/2._dl))**4*(1._dl-Cos*(self%alpha*x))**(-4._dl+self%n)&
-        !<&*(self%n**3*Cos(2._dl*self%alpha*x)+2._dl*(2._dl*self%n*(-2._dl+self%n)*(-1._dl+self%n)-1._dl)*Cos(self%alpha*x)+(-2._dl+self%n)*(3._dl*self%n*(-2._dl+self%n)+2._dl))*self%f0
+    ! value = f0 u^n with u = 1 - cos(alpha x):
+    u = 1._dl - cos(self%alpha*x)
+    s = sin(self%alpha*x)
+    c = cos(self%alpha*x)
+    Axion1DFourthDerivative = self%f0*self%alpha**4*(-self%n*u**(self%n - 1._dl)*c &
+        + self%n*(self%n - 1._dl)*u**(self%n - 2._dl)*(3._dl*c**2 - 4._dl*s**2) &
+        + 6._dl*self%n*(self%n - 1._dl)*(self%n - 2._dl)*u**(self%n - 3._dl)*s**2*c &
+        + self%n*(self%n - 1._dl)*(self%n - 2._dl)*(self%n - 3._dl)*u**(self%n - 4._dl)*s**4)
 
     end function Axion1DFourthDerivative
 
     ! ---------------------------------------------------------------------------------------------
     !> Function that returns the integral of the function, as defined in the notes.
-    function Axion1DIntegral( self, x, eft_cache )
+    function Axion1DIntegral(self, x, eft_cache)
 
-        implicit none
+    implicit none
 
-        class(axion_parametrization_1D)                   :: self      !< the base class
-        real(dl), intent(in)                               :: x         !< the input scale factor
-        type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
-        real(dl) :: Axion1DIntegral                                   !< the output value
+    class(axion_parametrization_1D) :: self      !< the base class
+    real(dl), intent(in)            :: x         !< the input scale factor
+    type(TEFTCAMB_timestep_cache), intent(in), optional :: eft_cache !< the optional input EFTCAMB cache
+    real(dl) :: Axion1DIntegral                                   !< the output value
 
-        Axion1DIntegral = 0._dl
-        !< No analytic solution >!
-        write(*,*) 'Axion1DIntegral is not implemented.'
-        write(*,*) 'Calculations cannot proceed.'
-        call MpiStop('EFTCAMB error')
+    Axion1DIntegral = 0._dl
+    !< No analytic solution >! (the axion potential is not used as a w_DE parametrization)
+    call GlobalError('EFTCAMB error: Axion1DIntegral is not implemented', error_unsupported_params)
 
     end function Axion1DIntegral
 
     ! ---------------------------------------------------------------------------------------------
 
-end module EFTCAMB_axion_parametrizations_1D
+    end module EFTCAMB_axion_parametrizations_1D
 
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------

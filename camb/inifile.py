@@ -9,10 +9,10 @@ class IniError(Exception):
 
 class IniFile:
     """
-    Class for storing option parameter values and reading/saving to file
+    Class for storing option parameter values and reading/saving to file.
 
     Unlike standard .ini files, IniFile allows inheritance, in that a .ini file can use
-    INCLUDE(..) and DEFAULT(...) to include or override settings in another file (to avoid duplication)
+    INCLUDE(..) and DEFAULT(...) to include or override settings in another file (to avoid duplication).
 
     :ivar params: dictionary of name, values stored
     :ivar comments: dictionary of optional comments for parameter names
@@ -30,8 +30,8 @@ class IniFile:
                using environment variables
         """
 
-        self.params = dict()
-        self.comments = dict()
+        self.params = {}
+        self.comments = {}
         self.readOrder = []
         self.defaults = []
         self.includes = []
@@ -43,29 +43,39 @@ class IniFile:
             self.params.update(settings)
 
     def expand_placeholders(self, s):
-        """Expand shell variables of the forms $(var), like in Makefiles"""
-        if "$(" not in s:
+        """Expand shell variables of the forms $(var), like in Makefiles."""
+        if "$" not in s:
             return s
-        res = ""
+
+        res = []
         index = 0
-        pathlen = len(s)
-        while index < pathlen:
+        while index < len(s):
             c = s[index]
             if c == "$":
+                if index + 1 >= len(s):
+                    res.append(c)
+                    break
+
                 if s[index + 1] == "$":
-                    res = res + c
-                    index += 1
-                elif s[index + 1] == "(":
-                    s = s[index + 2 :]
-                    pathlen = len(s)
-                    index = s.index(")")
-                    var = s[:index]
-                    if var in os.environ:
-                        res = res + os.environ[var]
+                    res.append(c)
+                    index += 2
+                    continue
+
+                if s[index + 1] == "(":
+                    close_index = s.find(")", index + 2)
+                    if close_index == -1:
+                        raise IniError(f"Unterminated environment variable placeholder in {s!r}")
+
+                    var = s[index + 2 : close_index]
+                    res.append(os.environ.get(var, s[index : close_index + 1]))
+                    index = close_index + 1
+                    continue
+
+                res.append(c)
             else:
-                res = res + c
+                res.append(c)
             index += 1
-        return res
+        return "".join(res)
 
     def readFile(self, filename, keep_includes=False, if_not_defined=False):
         try:
@@ -74,7 +84,6 @@ class IniFile:
             self.original_filename = filename
             comments = []
             with open(filename, encoding="utf-8-sig") as textFileHandle:
-                # Remove blank lines and comment lines from the python list of lists.
                 for line in textFileHandle:
                     s = line.strip()
                     if s == "END":
@@ -112,15 +121,23 @@ class IniFile:
                     if os.path.isabs(ffile):
                         self.readFile(ffile, if_not_defined=if_not_defined)
                     else:
-                        self.readFile(os.path.join(os.path.dirname(filename), ffile), if_not_defined=if_not_defined)
+                        self.readFile(
+                            os.path.join(os.path.dirname(filename), ffile),
+                            if_not_defined=if_not_defined,
+                        )
                 for ffile in filedefaults:
                     if os.path.isabs(ffile):
                         self.readFile(ffile, if_not_defined=True)
                     else:
-                        self.readFile(os.path.join(os.path.dirname(filename), ffile), if_not_defined=True)
+                        self.readFile(
+                            os.path.join(os.path.dirname(filename), ffile),
+                            if_not_defined=True,
+                        )
+                # recursive reads of included files overwrite this, so restore the top-level file name
+                self.original_filename = filename
 
             return self.params
-        except:
+        except Exception:
             print("Error in " + filename)
             raise
 
@@ -129,9 +146,9 @@ class IniFile:
 
     def saveFile(self, filename=None):
         """
-        Save to a .ini file
+        Save to a .ini file.
 
-        :param filename:  name of file to save to
+        :param filename: name of file to save to
         """
 
         if not filename:
@@ -181,7 +198,7 @@ class IniFile:
 
     def hasKey(self, name):
         """
-        Test if key name exists
+        Test if key name exists.
 
         :param name: parameter name
         :return: True or False test if key name exists
@@ -190,10 +207,10 @@ class IniFile:
 
     def isSet(self, name, allowEmpty=False):
         """
-        Tests whether value for name is set or is empty
+        Tests whether value for name is set or is empty.
 
         :param name: name of parameter
-        :param allowEmpty: whether to allow empty strings (return True is parameter name exists but is not set, "x = ")
+        :param allowEmpty: whether to allow empty strings (return True if parameter name exists but is not set, "x = ")
         """
 
         return name in self.params and (allowEmpty or self.params[name] != "")
@@ -215,7 +232,7 @@ class IniFile:
 
     def setAttr(self, name, instance, default=None, allowEmpty=False):
         """
-        Set attribute of an object to value of parameter, using same type as existing value or default
+        Set attribute of an object to value of parameter, using same type as existing value or default.
 
         :param name: parameter name
         :param instance: instance of an object, so instance.name is the value to set
@@ -223,7 +240,11 @@ class IniFile:
         :param allowEmpty: whether to allow empty values
         """
         default = getattr(instance, name, default)
-        setattr(instance, name, self.asType(name, type(default), default, allowEmpty=allowEmpty))
+        setattr(
+            instance,
+            name,
+            self.asType(name, type(default), default, allowEmpty=allowEmpty),
+        )
 
     def getAttr(self, instance, name, default=None, comment=None):
         val = getattr(instance, name, default)
@@ -233,7 +254,7 @@ class IniFile:
 
     def bool(self, name, default=False):
         """
-        Get boolean value
+        Get boolean value.
 
         :param name: parameter name
         :param default: default value if not set
@@ -254,7 +275,7 @@ class IniFile:
 
     def bool_list(self, name, default=None):
         """
-        Get list of boolean values, e.g. from name = T F T
+        Get list of boolean values, e.g. from name = T F T.
 
         :param name: parameter name
         :param default: default value if not set
@@ -266,7 +287,7 @@ class IniFile:
 
     def string(self, name, default=None, allowEmpty=True):
         """
-        Get string value
+        Get string value.
 
         :param name: parameter name
         :param default: default value if not set
@@ -276,7 +297,7 @@ class IniFile:
 
     def list(self, name, default=None, tp=None):
         """
-        Get list (from space-separated values)
+        Get list (from space-separated values).
 
         :param name: parameter name
         :param default: default value
@@ -289,7 +310,7 @@ class IniFile:
 
     def float(self, name, default=None):
         """
-        Get float value
+        Get float value.
 
         :param name: parameter name
         :param default: default value
@@ -298,10 +319,10 @@ class IniFile:
 
     def float_list(self, name, default=None):
         """
-        Get list of float values
+        Get list of float values.
 
         :param name: parameter name
-        :param default: default value
+        :param default: default value if not set
         """
 
         if not default:
@@ -310,7 +331,7 @@ class IniFile:
 
     def int(self, name, default=None):
         """
-        Get int value
+        Get int value.
 
         :param name: parameter name
         :param default: default value
@@ -320,7 +341,7 @@ class IniFile:
 
     def int_list(self, name, default=None):
         """
-        Get list of int values
+        Get list of int values.
 
         :param name: parameter name
         :param default: default value
@@ -332,7 +353,7 @@ class IniFile:
 
     def split(self, name, default=None, tp=None):
         """
-        Gets a list of values, optionally cast to type tp
+        Gets a list of values, optionally cast to type tp.
 
         :param name: parameter name
         :param default: default value
@@ -354,7 +375,7 @@ class IniFile:
 
     def ndarray(self, name, default=None, tp=np.float64):
         """
-        Get numpy array of values
+        Get numpy array of values.
 
         :param name: parameter name
         :param default: default value
@@ -364,49 +385,49 @@ class IniFile:
 
     def array_int(self, name, index=1, default=None):
         """
-        Get one int value, for entries of the form name(index)
+        Get one int value, for entries of the form name(index).
 
         :param name: base parameter name
         :param index: index (in brackets)
         :param default: default value
         """
-        return self.int(name + "(%u)" % index, default)
+        return self.int(f"{name}({index})", default)
 
     def array_string(self, name, index=1, default=None):
         """
-        Get one str value, for entries of the form name(index)
+        Get one str value, for entries of the form name(index).
 
         :param name: base parameter name
         :param index: index (in brackets)
         :param default: default value
         """
 
-        return self.string(name + "(%u)" % index, default)
+        return self.string(f"{name}({index})", default)
 
     def array_bool(self, name, index=1, default=None):
         """
-        Get one boolean value, for entries of the form name(index)
+        Get one boolean value, for entries of the form name(index).
 
         :param name: base parameter name
         :param index: index (in brackets)
         :param default: default value
         """
 
-        return self.bool(name + "(%u)" % index, default)
+        return self.bool(f"{name}({index})", default)
 
     def array_float(self, name, index=1, default=None):
         """
-        Get one float value, for entries of the form name(index)
+        Get one float value, for entries of the form name(index).
 
         :param name: base parameter name
         :param index: index (in brackets)
         :param default: default value
         """
 
-        return self.float(name + "(%u)" % index, default)
+        return self.float(f"{name}({index})", default)
 
     def relativeFileName(self, name, default=None):
         s = self.string(name, default)
         if not os.path.isabs(s) and self.original_filename is not None:
-            return os.path.join(os.path.dirname(self.original_filename), s)  # type: ignore
+            return os.path.join(os.path.dirname(self.original_filename), s)
         return s

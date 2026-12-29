@@ -1,4 +1,4 @@
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 !
 ! This file is part of EFTCAMB.
 !
@@ -11,7 +11,7 @@
 ! The full text of the license can be found in the file eftcamb/LICENSE at
 ! the top level of the EFTCAMB distribution.
 !
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 
 !> @file 02p08_praxis.f90
 !! This file contains the relevant code for the praxis minimizer.
@@ -19,18 +19,18 @@
 !! for the following code.
 !! This source file was modified to use it with the EFTCAMB code.
 
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 !> This module contains the relevant code for the praxis minimizer.
 
 !> @author Marco Raveri
 
-module EFTCAMB_praxis_minimizer
+    module EFTCAMB_praxis_minimizer
 
     implicit none
 
-contains
+    contains
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> FLIN is the function of one variable to be minimized by MINNY.
     !!
     !!  Discussion:
@@ -104,59 +104,58 @@ contains
     !!    Output, real ( kind = 8 ) FLIN, the value of the function at the
     !!    minimizing point.
     !!
-    function flin ( n, jsearch, l, f, x, nf, v, q0, q1, qd0, qd1, qa, qb, qc )
+    function flin (n, jsearch, l, f, x, nf, v, q0, q1, qd0, qd1, qa, qb, qc)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) n
+    integer (kind=4) n
 
-        real ( kind = 8 ), external :: f
-        real ( kind = 8 ) flin
-        integer ( kind = 4 ) i
-        integer ( kind = 4 ) jsearch
-        real ( kind = 8 ) l
-        integer ( kind = 4 ) nf
-        real ( kind = 8 ) q0(n)
-        real ( kind = 8 ) q1(n)
-        real ( kind = 8 ) qa
-        real ( kind = 8 ) qb
-        real ( kind = 8 ) qc
-        real ( kind = 8 ) qd0
-        real ( kind = 8 ) qd1
-        real ( kind = 8 ) t(n)
-        real ( kind = 8 ) v(n,n)
-        real ( kind = 8 ) x(n)
-        !!
-        !!  The search is linear.
-        !!
-        if ( 1 <= jsearch ) then
+    real (kind=8), external :: f
+    real (kind=8) flin
+    integer (kind=4) i
+    integer (kind=4) jsearch
+    real (kind=8) l
+    integer (kind=4) nf
+    real (kind=8) q0(n)
+    real (kind=8) q1(n)
+    real (kind=8) qa
+    real (kind=8) qb
+    real (kind=8) qc
+    real (kind=8) qd0
+    real (kind=8) qd1
+    real (kind=8) t(n)
+    real (kind=8) v(n, n)
+    real (kind=8) x(n)
+    !!
+    !!  The search is linear.
+    !!
+    if (1 <= jsearch) then
 
-            t(1:n) = x(1:n) + l * v(1:n,jsearch)
+        t(1:n) = x(1:n) + l*v(1:n, jsearch)
         !!
         !!  The search is along a parabolic space curve.
         !!
-        else
+    else
 
-            qa =                 l * ( l - qd1 ) /       ( qd0 + qd1 ) / qd0
-            qb = - ( l + qd0 ) *     ( l - qd1 ) / qd1                 / qd0
-            qc =   ( l + qd0 ) * l               / qd1 / ( qd0 + qd1 )
+        qa = l*(l - qd1)/(qd0 + qd1)/qd0
+        qb = -(l + qd0)*(l - qd1)/qd1/qd0
+        qc = (l + qd0)*l/qd1/(qd0 + qd1)
 
-            t(1:n) = qa * q0(1:n) + qb * x(1:n) + qc * q1(1:n)
+        t(1:n) = qa*q0(1:n) + qb*x(1:n) + qc*q1(1:n)
 
-        end if
-        !!
-        !!  The function evaluation counter NF is incremented.
-        !!
-        nf = nf + 1
-        !!
-        !!  Evaluate the function.
-        !!
-        flin = f ( t, n )
+    end if
+    !!
+    !!  The function evaluation counter NF is incremented.
+    !!
+    nf = nf + 1
+    !!
+    !!  Evaluate the function.
+    !!
+    flin = f (t, n)
 
-        return
     end function flin
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> MINFIT computes the singular value decomposition of an N by N array.
     !!
     !!  Discussion:
@@ -231,325 +230,324 @@ contains
     !!
     !!    Input/output, real ( kind = 8 ) Q(N), the singular values.
     !!
-    subroutine minfit ( n, tol, a, q )
+    subroutine minfit (n, tol, a, q)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) n
+    integer (kind=4) n
 
-        real ( kind = 8 ) a(n,n)
-        real ( kind = 8 ) c
-        real ( kind = 8 ) e(n)
-        real ( kind = 8 ) eps
-        real ( kind = 8 ) f
-        real ( kind = 8 ) g
-        real ( kind = 8 ) h
-        integer ( kind = 4 ) i
-        integer ( kind = 4 ) ii
-        integer ( kind = 4 ) j
-        integer ( kind = 4 ) k
-        integer ( kind = 4 ) kk
-        integer ( kind = 4 ) kt
-        integer ( kind = 4 ), parameter :: kt_max = 30
-        integer ( kind = 4 ) l
-        integer ( kind = 4 ) l2
-        integer ( kind = 4 ) ll2
-        real ( kind = 8 ) q(n)
-        !!real ( kind = 8 ) r8_hypot
-        real ( kind = 8 ) s
-        logical skip
-        real ( kind = 8 ) temp
-        real ( kind = 8 ) tol
-        real ( kind = 8 ) x
-        real ( kind = 8 ) y
-        real ( kind = 8 ) z
-        !!
-        !!  Householder's reduction to bidiagonal form.
-        !!
-        if ( n == 1 ) then
-            q(1) = a(1,1)
-            a(1,1) = 1.0D+00
-            return
-        end if
+    real (kind=8) a(n, n)
+    real (kind=8) c
+    real (kind=8) e(n)
+    real (kind=8) eps
+    real (kind=8) f
+    real (kind=8) g
+    real (kind=8) h
+    integer (kind=4) i
+    integer (kind=4) ii
+    integer (kind=4) j
+    integer (kind=4) k
+    integer (kind=4) kk
+    integer (kind=4) kt
+    integer (kind=4), parameter :: kt_max = 30
+    integer (kind=4) l
+    integer (kind=4) l2
+    integer (kind=4) ll2
+    real (kind=8) q(n)
+    !!real ( kind = 8 ) r8_hypot
+    real (kind=8) s
+    logical skip
+    real (kind=8) temp
+    real (kind=8) tol
+    real (kind=8) x
+    real (kind=8) y
+    real (kind=8) z
+    !!
+    !!  Householder's reduction to bidiagonal form.
+    !!
+    if (n == 1) then
+        q(1) = a(1, 1)
+        a(1, 1) = 1.0d+00
+        return
+    end if
 
-        eps = epsilon ( eps )
-        g = 0.0D+00
-        x = 0.0D+00
+    eps = epsilon (eps)
+    g = 0.0d+00
+    x = 0.0d+00
 
-        do i = 1, n
+    do i = 1, n
 
-            e(i) = g
-            l = i + 1
+        e(i) = g
+        l = i + 1
 
-            s = sum ( a(i:n,i) ** 2 )
+        s = sum (a(i:n, i)**2)
 
-            g = 0.0D+00
+        g = 0.0d+00
 
-            if ( tol <= s ) then
+        if (tol <= s) then
 
-                f = a(i,i)
+            f = a(i, i)
 
-                g = sqrt ( s )
-                if ( 0.0D+00 <= f ) then
-                    g = - g
-                end if
-
-                h = f * g - s
-                a(i,i) = f - g
-
-                do j = l, n
-
-                    f = dot_product ( a(i:n,i), a(i:n,j) ) / h
-
-                    a(i:n,j) = a(i:n,j) + f * a(i:n,i)
-
-                end do
-
+            g = sqrt (s)
+            if (0.0d+00 <= f) then
+                g = -g
             end if
 
-            q(i) = g
+            h = f*g - s
+            a(i, i) = f - g
 
-            s = sum ( a(i,l:n) ** 2 )
+            do j = l, n
 
-            g = 0.0D+00
+                f = dot_product (a(i:n, i), a(i:n, j))/h
 
-            if ( tol <= s ) then
-
-                if ( i /= n ) then
-                    f = a(i,i+1)
-                end if
-
-                g = sqrt ( s )
-                if ( 0.0D+00 <= f ) then
-                    g = - g
-                end if
-
-                h = f * g - s
-
-                if ( i /= n ) then
-
-                    a(i,i+1) = f - g
-                    e(l:n) = a(i,l:n) / h
-
-                    do j = l, n
-
-                        s = dot_product ( a(j,l:n), a(i,l:n) )
-
-                        a(j,l:n) = a(j,l:n) + s * e(l:n)
-
-                    end do
-
-                end if
-
-            end if
-
-            y = abs ( q(i) ) + abs ( e(i) )
-
-            x = max ( x, y )
-
-        end do
-        !!
-        !!  Accumulation of right-hand transformations.
-        !!
-        a(n,n) = 1.0D+00
-        g = e(n)
-        l = n
-
-        do i = n - 1, 1, -1
-
-            if ( g /= 0.0D+00 ) then
-
-                h = a(i,i+1) * g
-
-                a(l:n,i) = a(i,l:n) / h
-
-                do j = l, n
-
-                    s = dot_product ( a(i,l:n), a(l:n,j) )
-
-                    a(l:n,j) = a(l:n,j) + s * a(l:n,i)
-
-                end do
-
-            end if
-
-            a(i,l:n) = 0.0D+00
-            a(l:n,i) = 0.0D+00
-            a(i,i) = 1.0D+00
-
-            g = e(i)
-
-            l = i
-
-        end do
-        !!
-        !!  Diagonalization of the bidiagonal form.
-        !!
-        eps = eps * x
-
-        do k = n, 1, -1
-
-            kt = 0
-
-            do
-
-                kt = kt + 1
-
-                if ( kt_max < kt ) then
-                    e(k) = 0.0D+00
-                    write ( *, '(a)' ) ' '
-                    write ( *, '(a)' ) 'MINFIT - Fatal error!!'
-                    write ( *, '(a)' ) '  The QR algorithm failed to converge.'
-                    stop 1
-                end if
-
-                skip = .false.
-
-                do l2 = k, 1, -1
-
-                    l = l2
-
-                    if ( abs ( e(l) ) <= eps ) then
-                        skip = .true.
-                        exit
-                    end if
-
-                    if ( l /= 1 ) then
-                        if ( abs ( q(l-1) ) <= eps ) then
-                            exit
-                        end if
-                    end if
-
-                end do
-                !!
-                !!  Cancellation of E(L) if 1 < L.
-                !!
-                if ( .not. skip ) then
-
-                    c = 0.0D+00
-                    s = 1.0D+00
-
-                    do i = l, k
-   
-                        f = s * e(i)
-                        e(i) = c * e(i)
-                        if ( abs ( f ) <= eps ) then
-                            exit
-                        end if
-                        g = q(i)
-                        !!
-                        !!  q(i) = h = sqrt(g*g + f*f).
-                        !!
-                        h = r8_hypot ( f, g )
-  
-                        q(i) = h
-
-                        if ( h == 0.0D+00 ) then
-                            g = 1.0D+00
-                            h = 1.0D+00
-                        end if
-
-                        c =   g / h
-                        s = - f / h
-
-                    end do
-
-                end if
-                !!
-                !!  Test for convergence for this index K.
-                !!
-                z = q(k)
-
-                if ( l == k ) then
-                    if ( z < 0.0D+00 ) then
-                        q(k) = - z
-                        a(1:n,k) = - a(1:n,k)
-                    end if
-                    exit
-                end if
-                !!
-                !!  Shift from bottom 2*2 minor.
-                !!
-                x = q(l)
-                y = q(k-1)
-                g = e(k-1)
-                h = e(k)
-                f = ( ( y - z ) * ( y + z ) + ( g - h ) * ( g + h ) ) &
-                    / ( 2.0D+00 * h * y )
-
-                g = r8_hypot ( f, 1.0D+00 )
-
-                if ( f < 0.0D+00 ) then
-                    temp = f - g
-                else
-                    temp = f + g
-                end if
-
-                f = ( ( x - z ) * ( x + z ) + h * ( y / temp - h ) ) / x
-                !!
-                !!  Next QR transformation.
-                !!
-                c = 1.0D+00
-                s = 1.0D+00
-
-                do i = l + 1, k
-
-                    g = e(i)
-                    y = q(i)
-                    h = s * g
-                    g = g * c
-
-                    z = r8_hypot ( f, h )
-
-                    e(i-1) = z
-
-                    if ( z == 0.0D+00 ) then
-                        f = 1.0D+00
-                        z = 1.0D+00
-                    end if
-
-                    c = f / z
-                    s = h / z
-                    f =   x * c + g * s
-                    g = - x * s + g * c
-                    h = y * s
-                    y = y * c
-
-                    do j = 1, n
-                        x = a(j,i-1)
-                        z = a(j,i)
-                        a(j,i-1) = x * c + z * s
-                        a(j,i) = - x * s + z * c
-                    end do
-
-                    z = r8_hypot ( f, h )
-
-                    q(i-1) = z
-
-                    if ( z == 0.0D+00 ) then
-                        f = 1.0D+00
-                        z = 1.0D+00
-                    end if
-
-                    c = f / z
-                    s = h / z
-                    f =   c * g + s * y
-                    x = - s * g + c * y
-
-                end do
-
-                e(l) = 0.0D+00
-                e(k) = f
-                q(k) = x
+                a(i:n, j) = a(i:n, j) + f*a(i:n, i)
 
             end do
 
+        end if
+
+        q(i) = g
+
+        s = sum (a(i, l:n)**2)
+
+        g = 0.0d+00
+
+        if (tol <= s) then
+
+            if (i /= n) then
+                f = a(i, i + 1)
+            end if
+
+            g = sqrt (s)
+            if (0.0d+00 <= f) then
+                g = -g
+            end if
+
+            h = f*g - s
+
+            if (i /= n) then
+
+                a(i, i + 1) = f - g
+                e(l:n) = a(i, l:n)/h
+
+                do j = l, n
+
+                    s = dot_product (a(j, l:n), a(i, l:n))
+
+                    a(j, l:n) = a(j, l:n) + s*e(l:n)
+
+                end do
+
+            end if
+
+        end if
+
+        y = abs (q(i)) + abs (e(i))
+
+        x = max (x, y)
+
+    end do
+    !!
+    !!  Accumulation of right-hand transformations.
+    !!
+    a(n, n) = 1.0d+00
+    g = e(n)
+    l = n
+
+    do i = n - 1, 1, -1
+
+        if (g /= 0.0d+00) then
+
+            h = a(i, i + 1)*g
+
+            a(l:n, i) = a(i, l:n)/h
+
+            do j = l, n
+
+                s = dot_product (a(i, l:n), a(l:n, j))
+
+                a(l:n, j) = a(l:n, j) + s*a(l:n, i)
+
+            end do
+
+        end if
+
+        a(i, l:n) = 0.0d+00
+        a(l:n, i) = 0.0d+00
+        a(i, i) = 1.0d+00
+
+        g = e(i)
+
+        l = i
+
+    end do
+    !!
+    !!  Diagonalization of the bidiagonal form.
+    !!
+    eps = eps*x
+
+    do k = n, 1, -1
+
+        kt = 0
+
+        do
+
+            kt = kt + 1
+
+            if (kt_max < kt) then
+                e(k) = 0.0d+00
+                write(*, '(a)' ) ' '
+                write(*, '(a)' ) 'MINFIT - Fatal error!!'
+                write(*, '(a)' ) '  The QR algorithm failed to converge.'
+                stop 1
+            end if
+
+            skip = .false.
+
+            do l2 = k, 1, -1
+
+                l = l2
+
+                if (abs (e(l)) <= eps) then
+                    skip = .true.
+                    exit
+                end if
+
+                if (l /= 1) then
+                    if (abs (q(l - 1)) <= eps) then
+                        exit
+                    end if
+                end if
+
+            end do
+            !!
+            !!  Cancellation of E(L) if 1 < L.
+            !!
+            if (.not. skip) then
+
+                c = 0.0d+00
+                s = 1.0d+00
+
+                do i = l, k
+
+                    f = s*e(i)
+                    e(i) = c*e(i)
+                    if (abs (f) <= eps) then
+                        exit
+                    end if
+                    g = q(i)
+                    !!
+                    !!  q(i) = h = sqrt(g*g + f*f).
+                    !!
+                    h = r8_hypot (f, g)
+
+                    q(i) = h
+
+                    if (h == 0.0d+00) then
+                        g = 1.0d+00
+                        h = 1.0d+00
+                    end if
+
+                    c = g/h
+                    s = -f/h
+
+                end do
+
+            end if
+            !!
+            !!  Test for convergence for this index K.
+            !!
+            z = q(k)
+
+            if (l == k) then
+                if (z < 0.0d+00) then
+                    q(k) = -z
+                    a(1:n, k) = -a(1:n, k)
+                end if
+                exit
+            end if
+            !!
+            !!  Shift from bottom 2*2 minor.
+            !!
+            x = q(l)
+            y = q(k - 1)
+            g = e(k - 1)
+            h = e(k)
+            f = ((y - z)*(y + z) + (g - h)*(g + h)) &
+                /(2.0d+00*h*y)
+
+            g = r8_hypot (f, 1.0d+00)
+
+            if (f < 0.0d+00) then
+                temp = f - g
+            else
+                temp = f + g
+            end if
+
+            f = ((x - z)*(x + z) + h*(y/temp - h))/x
+            !!
+            !!  Next QR transformation.
+            !!
+            c = 1.0d+00
+            s = 1.0d+00
+
+            do i = l + 1, k
+
+                g = e(i)
+                y = q(i)
+                h = s*g
+                g = g*c
+
+                z = r8_hypot (f, h)
+
+                e(i - 1) = z
+
+                if (z == 0.0d+00) then
+                    f = 1.0d+00
+                    z = 1.0d+00
+                end if
+
+                c = f/z
+                s = h/z
+                f = x*c + g*s
+                g = -x*s + g*c
+                h = y*s
+                y = y*c
+
+                do j = 1, n
+                    x = a(j, i - 1)
+                    z = a(j, i)
+                    a(j, i - 1) = x*c + z*s
+                    a(j, i) = -x*s + z*c
+                end do
+
+                z = r8_hypot (f, h)
+
+                q(i - 1) = z
+
+                if (z == 0.0d+00) then
+                    f = 1.0d+00
+                    z = 1.0d+00
+                end if
+
+                c = f/z
+                s = h/z
+                f = c*g + s*y
+                x = -s*g + c*y
+
+            end do
+
+            e(l) = 0.0d+00
+            e(k) = f
+            q(k) = x
+
         end do
 
-        return
+    end do
+
     end subroutine minfit
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> MINNY minimizes a scalar function of N variables along a line.
     !!
     !!  Discussion:
@@ -644,236 +642,235 @@ contains
     !!
     !!    Input, real ( kind = 8 ) QD0, QD1, ?.
     !!
-    subroutine minny ( n, jsearch, nits, d2, x1, f1, fk, f, x, t, h, v, q0, q1, &
-        nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1 )
+    subroutine minny (n, jsearch, nits, d2, x1, f1, fk, f, x, t, h, v, q0, q1, &
+        nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1)
 
-        implicit none
+    implicit none
 
-        real ( kind = 8 ) d1
-        real ( kind = 8 ) d2
-        real ( kind = 8 ) dmin
-        logical dz
-        real ( kind = 8 ), external :: f
-        real ( kind = 8 ) f0
-        real ( kind = 8 ) f1
-        real ( kind = 8 ) f2
-        logical fk
-        !!real ( kind = 8 ) flin
-        real ( kind = 8 ) fm
-        real ( kind = 8 ) fx
-        real ( kind = 8 ) h
-        integer ( kind = 4 ) i
-        integer ( kind = 4 ) jsearch
-        integer ( kind = 4 ) k
-        real ( kind = 8 ) ldt
-        real ( kind = 8 ) m2
-        real ( kind = 8 ) m4
-        real ( kind = 8 ) machep
-        integer ( kind = 4 ) n
-        integer ( kind = 4 ) nf
-        integer ( kind = 4 ) nits
-        integer ( kind = 4 ) nl
-        logical ok
-        real ( kind = 8 ) q0(n)
-        real ( kind = 8 ) q1(n)
-        real ( kind = 8 ) qa
-        real ( kind = 8 ) qb
-        real ( kind = 8 ) qc
-        real ( kind = 8 ) qd0
-        real ( kind = 8 ) qd1
-        real ( kind = 8 ) s
-        real ( kind = 8 ) sf1
-        real ( kind = 8 ) small
-        real ( kind = 8 ) sx1
-        real ( kind = 8 ) t
-        real ( kind = 8 ) t2
-        real ( kind = 8 ) temp
-        real ( kind = 8 ) v(n,n)
-        real ( kind = 8 ) x(n)
-        real ( kind = 8 ) x1
-        real ( kind = 8 ) x2
-        real ( kind = 8 ) xm
+    real (kind=8) d1
+    real (kind=8) d2
+    real (kind=8) dmin
+    logical dz
+    real (kind=8), external :: f
+    real (kind=8) f0
+    real (kind=8) f1
+    real (kind=8) f2
+    logical fk
+    !!real ( kind = 8 ) flin
+    real (kind=8) fm
+    real (kind=8) fx
+    real (kind=8) h
+    integer (kind=4) i
+    integer (kind=4) jsearch
+    integer (kind=4) k
+    real (kind=8) ldt
+    real (kind=8) m2
+    real (kind=8) m4
+    real (kind=8) machep
+    integer (kind=4) n
+    integer (kind=4) nf
+    integer (kind=4) nits
+    integer (kind=4) nl
+    logical ok
+    real (kind=8) q0(n)
+    real (kind=8) q1(n)
+    real (kind=8) qa
+    real (kind=8) qb
+    real (kind=8) qc
+    real (kind=8) qd0
+    real (kind=8) qd1
+    real (kind=8) s
+    real (kind=8) sf1
+    real (kind=8) small
+    real (kind=8) sx1
+    real (kind=8) t
+    real (kind=8) t2
+    real (kind=8) temp
+    real (kind=8) v(n, n)
+    real (kind=8) x(n)
+    real (kind=8) x1
+    real (kind=8) x2
+    real (kind=8) xm
 
-        machep = epsilon ( machep )
-        small = machep ** 2
-        m2 = sqrt ( machep )
-        m4 = sqrt ( m2 )
-        sf1 = f1
-        sx1 = x1
-        k = 0
-        xm = 0.0D+00
-        fm = fx
-        f0 = fx
-        dz = ( d2 < machep )
-        !!
-        !!  Find the step size.
-        !!
-        s = sqrt ( sum ( x(1:n) ** 2 ) )
+    machep = epsilon (machep)
+    small = machep**2
+    m2 = sqrt (machep)
+    m4 = sqrt (m2)
+    sf1 = f1
+    sx1 = x1
+    k = 0
+    xm = 0.0d+00
+    fm = fx
+    f0 = fx
+    dz = (d2 < machep)
+    !!
+    !!  Find the step size.
+    !!
+    s = sqrt (sum (x(1:n)**2))
 
-        if ( dz ) then
-            temp = dmin
+    if (dz) then
+        temp = dmin
+    else
+        temp = d2
+    end if
+
+    t2 = m4*sqrt (abs (fx)/temp + s*ldt) + m2*ldt
+    s = m4*s + t
+    if (dz .and. s < t2) then
+        t2 = s
+    end if
+
+    t2 = max (t2, small)
+    t2 = min (t2, 0.01d+00*h)
+
+    if (fk .and. f1 <= fm) then
+        xm = x1
+        fm = f1
+    end if
+
+    if (.not. fk .or. abs (x1) < t2) then
+
+        if (0.0d+00 <= x1) then
+            temp = 1.0d+00
         else
-            temp = d2
+            temp = -1.0d+00
         end if
 
-        t2 = m4 * sqrt ( abs ( fx ) / temp + s * ldt ) + m2 * ldt
-        s = m4 * s + t
-        if ( dz .and. s < t2 ) then
-            t2 = s
-        end if
+        x1 = temp*t2
+        f1 = flin (n, jsearch, x1, f, x, nf, v, q0, q1, qd0, qd1, qa, qb, qc)
 
-        t2 = max ( t2, small )
-        t2 = min ( t2, 0.01D+00 * h )
+    end if
 
-        if ( fk .and. f1 <= fm ) then
-            xm = x1
-            fm = f1
-        end if
+    if (f1 <= fm) then
+        xm = x1
+        fm = f1
+    end if
+    !!
+    !!  Evaluate FLIN at another point and estimate the second derivative.
+    !!
+    do
 
-        if ( .not. fk .or. abs ( x1 ) < t2 ) then
+        if (dz) then
 
-            if ( 0.0D+00 <= x1 ) then
-                temp = 1.0D+00
+            if (f1 <= f0) then
+                x2 = 2.0d+00*x1
             else
-                temp = - 1.0D+00
+                x2 = -x1
             end if
 
-            x1 = temp * t2
-            f1 = flin ( n, jsearch, x1, f, x, nf, v, q0, q1, qd0, qd1, qa, qb, qc )
+            f2 = flin (n, jsearch, x2, f, x, nf, v, q0, q1, qd0, qd1, qa, qb, qc)
+
+            if (f2 <= fm) then
+                xm = x2
+                fm = f2
+            end if
+
+            d2 = (x2*(f1 - f0) - x1*(f2 - f0)) &
+                /((x1*x2)*(x1 - x2))
+
+        end if
+        !!
+        !!  Estimate the first derivative at 0.
+        !!
+        d1 = (f1 - f0)/x1 - x1*d2
+        dz = .true.
+        !!
+        !!  Predict the minimum.
+        !!
+        if (d2 <= small) then
+
+            if (0.0d+00 <= d1) then
+                x2 = -h
+            else
+                x2 = h
+            end if
+
+        else
+
+            x2 = (-0.5d+00*d1)/d2
 
         end if
 
-        if ( f1 <= fm ) then
-            xm = x1
-            fm = f1
+        if (h < abs (x2)) then
+
+            if (x2 <= 0.0d+00) then
+                x2 = -h
+            else
+                x2 = h
+            end if
+
         end if
         !!
-        !!  Evaluate FLIN at another point and estimate the second derivative.
+        !!  Evaluate F at the predicted minimum.
         !!
+        ok = .true.
+
         do
 
-            if ( dz ) then
+            f2 = flin (n, jsearch, x2, f, x, nf, v, q0, q1, qd0, qd1, qa, qb, qc)
 
-                if ( f1 <= f0 ) then
-                    x2 = 2.0D+00 * x1
-                else
-                    x2 = - x1
-                end if
-
-                f2 = flin ( n, jsearch, x2, f, x, nf, v, q0, q1, qd0, qd1, qa, qb, qc )
-
-                if ( f2 <= fm ) then
-                    xm = x2
-                    fm = f2
-                end if
-
-                d2 = ( x2 * ( f1 - f0 ) - x1 * ( f2 - f0 ) ) &
-                    / ( ( x1 * x2 ) * ( x1 - x2 ) )
-
-            end if
-            !!
-            !!  Estimate the first derivative at 0.
-            !!
-            d1 = ( f1 - f0 ) / x1 - x1 * d2
-            dz = .true.
-            !!
-            !!  Predict the minimum.
-            !!
-            if ( d2 <= small ) then
-
-                if ( 0.0D+00 <= d1 ) then
-                    x2 = - h
-                else
-                    x2 = h
-                end if
-
-            else
-
-                x2 = ( - 0.5D+00 * d1 ) / d2
-
-            end if
-
-            if ( h < abs ( x2 ) ) then
-
-                if ( x2 <= 0.0D+00 ) then
-                    x2 = - h
-                else
-                    x2 = h
-                end if
-
-            end if
-            !!
-            !!  Evaluate F at the predicted minimum.
-            !!
-            ok = .true.
-
-            do
-
-                f2 = flin ( n, jsearch, x2, f, x, nf, v, q0, q1, qd0, qd1, qa, qb, qc )
-
-                if ( nits <= k .or. f2 <= f0 ) then
-                    exit
-                end if
-
-                k = k + 1
-
-                if ( f0 < f1 .and. 0.0D+00 < x1 * x2 ) then
-                    ok = .false.
-                    exit
-                end if
-
-                x2 = 0.5D+00 * x2
-
-            end do
-
-            if ( ok ) then
+            if (nits <= k .or. f2 <= f0) then
                 exit
             end if
 
-        end do
-        !!
-        !!  Increment the one-dimensional search counter.
-        !!
-        nl = nl + 1
+            k = k + 1
 
-        if ( fm < f2 ) then
-            x2 = xm
-        else
-            fm = f2
-        end if
-        !!
-        !!  Get a new estimate of the second derivative.
-        !!
-        if ( small < abs ( x2 * ( x2 - x1 ) ) ) then
-            d2 = ( x2 * ( f1 - f0 ) - x1 * ( fm - f0 ) ) / ( ( x1 * x2 ) * ( x1 - x2 ) )
-        else
-            if ( 0 < k ) then
-                d2 = 0.0D+00
+            if (f0 < f1 .and. 0.0d+00 < x1*x2) then
+                ok = .false.
+                exit
             end if
+
+            x2 = 0.5d+00*x2
+
+        end do
+
+        if (ok) then
+            exit
         end if
 
-        d2 = max ( d2, small )
+    end do
+    !!
+    !!  Increment the one-dimensional search counter.
+    !!
+    nl = nl + 1
 
-        x1 = x2
-        fx = fm
-
-        if ( sf1 < fx ) then
-            fx = sf1
-            x1 = sx1
+    if (fm < f2) then
+        x2 = xm
+    else
+        fm = f2
+    end if
+    !!
+    !!  Get a new estimate of the second derivative.
+    !!
+    if (small < abs (x2*(x2 - x1))) then
+        d2 = (x2*(f1 - f0) - x1*(fm - f0))/((x1*x2)*(x1 - x2))
+    else
+        if (0 < k) then
+            d2 = 0.0d+00
         end if
-        !!
-        !!  Update X for linear but not parabolic search.
-        !!
-        if ( 1 <= jsearch ) then
+    end if
 
-            x(1:n) = x(1:n) + x1 * v(1:n,jsearch)
+    d2 = max (d2, small)
 
-        end if
+    x1 = x2
+    fx = fm
 
-        return
+    if (sf1 < fx) then
+        fx = sf1
+        x1 = sx1
+    end if
+    !!
+    !!  Update X for linear but not parabolic search.
+    !!
+    if (1 <= jsearch) then
+
+        x(1:n) = x(1:n) + x1*v(1:n, jsearch)
+
+    end if
+
     end subroutine minny
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> PRAXIS seeks an N-dimensional minimizer X of a scalar function F(X).
     !!
     !!  Discussion:
@@ -974,487 +971,486 @@ contains
     !!
     !!    Local, integer ( kind = 4 ) NL, the number of linear searches.
     !!
-    function praxis ( t0, h0, n, prin, x, f )
+    function praxis (t0, h0, n, prin, x, f)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) n
+    integer (kind=4) n
 
-        real ( kind = 8 ) d(n)
-        real ( kind = 8 ) d2
-        real ( kind = 8 ) df
-        real ( kind = 8 ) dmin
-        real ( kind = 8 ) dn
-        real ( kind = 8 ) dni
-        real ( kind = 8 ), external :: f
-        real ( kind = 8 ) f1
-        logical fk
-        real ( kind = 8 ) fx
-        real ( kind = 8 ) h
-        real ( kind = 8 ) h0
-        integer ( kind = 4 ) i
-        integer ( kind = 4 ) ii
-        logical illc
-        integer ( kind = 4 ) j
-        integer ( kind = 4 ) jsearch
-        integer ( kind = 4 ) k
-        integer ( kind = 4 ) k2
-        integer ( kind = 4 ) kl
-        integer ( kind = 4 ) kt
-        integer ( kind = 4 ) ktm
-        real ( kind = 8 ) large
-        real ( kind = 8 ) ldfac
-        real ( kind = 8 ) lds
-        real ( kind = 8 ) ldt
-        real ( kind = 8 ) m2
-        real ( kind = 8 ) m4
-        real ( kind = 8 ) machep
-        integer ( kind = 4 ) nits
-        integer ( kind = 4 ) nl
-        integer ( kind = 4 ) nf
-        real ( kind = 8 ) praxis
-        integer ( kind = 4 ) prin
-        real ( kind = 8 ) q0(n)
-        real ( kind = 8 ) q1(n)
-        real ( kind = 8 ) qa
-        real ( kind = 8 ) qb
-        real ( kind = 8 ) qc
-        real ( kind = 8 ) qd0
-        real ( kind = 8 ) qd1
-        real ( kind = 8 ) qf1
-        real ( kind = 8 ) r
-        !!real ( kind = 8 ) r8_uniform_01
-        real ( kind = 8 ) s
-        real ( kind = 8 ) scbd
-        integer ( kind = 4 ) seed
-        real ( kind = 8 ) sf
-        real ( kind = 8 ) sl
-        real ( kind = 8 ) small
-        real ( kind = 8 ) t
-        real ( kind = 8 ) t0
-        real ( kind = 8 ) t2
-        real ( kind = 8 ) v(n,n)
-        real ( kind = 8 ) value
-        real ( kind = 8 ) vlarge
-        real ( kind = 8 ) vsmall
-        real ( kind = 8 ) x(n)
-        real ( kind = 8 ) y(n)
-        real ( kind = 8 ) z(n)
-        !!
-        !!  Initialization.
-        !!
-        machep = epsilon ( machep )
-        small = machep * machep
-        vsmall = small * small
-        large = 1.0D+00 / small
-        vlarge = 1.0D+00 / vsmall
-        m2 = sqrt ( machep )
-        m4 = sqrt ( m2 )
-        seed = 123456789
-        !!
-        !!  Heuristic numbers:
-        !!
-        !!  If the axes may be badly scaled (which is to be avoided if
-        !!  possible), then set SCBD = 10.  Otherwise set SCBD = 1.
-        !!
-        !!  If the problem is known to be ill-conditioned, initialize ILLC = true.
-        !!
-        !!  KTM is the number of iterations without improvement before the
-        !!  algorithm terminates.  KTM = 4 is very cautious; usually KTM = 1
-        !!  is satisfactory.
-        !!
-        scbd = 1.0D+00
-        illc = .false.
-        ktm = 1
+    real (kind=8) d(n)
+    real (kind=8) d2
+    real (kind=8) df
+    real (kind=8) dmin
+    real (kind=8) dn
+    real (kind=8) dni
+    real (kind=8), external :: f
+    real (kind=8) f1
+    logical fk
+    real (kind=8) fx
+    real (kind=8) h
+    real (kind=8) h0
+    integer (kind=4) i
+    integer (kind=4) ii
+    logical illc
+    integer (kind=4) j
+    integer (kind=4) jsearch
+    integer (kind=4) k
+    integer (kind=4) k2
+    integer (kind=4) kl
+    integer (kind=4) kt
+    integer (kind=4) ktm
+    real (kind=8) large
+    real (kind=8) ldfac
+    real (kind=8) lds
+    real (kind=8) ldt
+    real (kind=8) m2
+    real (kind=8) m4
+    real (kind=8) machep
+    integer (kind=4) nits
+    integer (kind=4) nl
+    integer (kind=4) nf
+    real (kind=8) praxis
+    integer (kind=4) prin
+    real (kind=8) q0(n)
+    real (kind=8) q1(n)
+    real (kind=8) qa
+    real (kind=8) qb
+    real (kind=8) qc
+    real (kind=8) qd0
+    real (kind=8) qd1
+    real (kind=8) qf1
+    real (kind=8) r
+    !!real ( kind = 8 ) r8_uniform_01
+    real (kind=8) s
+    real (kind=8) scbd
+    integer (kind=4) seed
+    real (kind=8) sf
+    real (kind=8) sl
+    real (kind=8) small
+    real (kind=8) t
+    real (kind=8) t0
+    real (kind=8) t2
+    real (kind=8) v(n, n)
+    real (kind=8) value
+    real (kind=8) vlarge
+    real (kind=8) vsmall
+    real (kind=8) x(n)
+    real (kind=8) y(n)
+    real (kind=8) z(n)
+    !!
+    !!  Initialization.
+    !!
+    machep = epsilon (machep)
+    small = machep*machep
+    vsmall = small*small
+    large = 1.0d+00/small
+    vlarge = 1.0d+00/vsmall
+    m2 = sqrt (machep)
+    m4 = sqrt (m2)
+    seed = 123456789
+    !!
+    !!  Heuristic numbers:
+    !!
+    !!  If the axes may be badly scaled (which is to be avoided if
+    !!  possible), then set SCBD = 10.  Otherwise set SCBD = 1.
+    !!
+    !!  If the problem is known to be ill-conditioned, initialize ILLC = true.
+    !!
+    !!  KTM is the number of iterations without improvement before the
+    !!  algorithm terminates.  KTM = 4 is very cautious; usually KTM = 1
+    !!  is satisfactory.
+    !!
+    scbd = 1.0d+00
+    illc = .false.
+    ktm = 1
 
-        if ( illc ) then
-            ldfac = 0.1D+00
-        else
-            ldfac = 0.01D+00
+    if (illc) then
+        ldfac = 0.1d+00
+    else
+        ldfac = 0.01d+00
+    end if
+
+    kt = 0
+    nl = 0
+    nf = 1
+    fx = f (x, n)
+    qf1 = fx
+    t = small + abs (t0)
+    t2 = t
+    dmin = small
+    h = h0
+    h = max (h, 100.0d+00*t)
+    ldt = h
+    !!
+    !!  The initial set of search directions V is the identity matrix.
+    !!
+    v(1:n, 1:n) = 0.0d+00
+    do i = 1, n
+        v(i, i) = 1.0d+00
+    end do
+
+    d(1:n) = 0.0d+00
+    qa = 0.0d+00
+    qb = 0.0d+00
+    qc = 0.0d+00
+    qd0 = 0.0d+00
+    qd1 = 0.0d+00
+    q0(1:n) = x(1:n)
+    q1(1:n) = x(1:n)
+
+    if (0 < prin) then
+        call print2 (n, x, prin, fx, nf, nl)
+    end if
+    !!
+    !!  The main loop starts here.
+    !!
+    do
+
+        sf = d(1)
+        d(1) = 0.0d+00
+        !!
+        !!  Minimize along the first direction V(*,1).
+        !!
+        jsearch = 1
+        nits = 2
+        d2 = d(1)
+        s = 0.0d+00
+        value = fx
+        fk = .false.
+
+        call minny (n, jsearch, nits, d2, s, value, fk, f, x, t, &
+            h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1)
+
+        d(1) = d2
+
+        if (s <= 0.0d+00) then
+            v(1:n, 1) = -v(1:n, 1)
         end if
 
-        kt = 0
-        nl = 0
-        nf = 1
-        fx = f ( x, n )
-        qf1 = fx
-        t = small + abs ( t0 )
-        t2 = t
-        dmin = small
-        h = h0
-        h = max ( h, 100.0D+00 * t )
-        ldt = h
-        !!
-        !!  The initial set of search directions V is the identity matrix.
-        !!
-        v(1:n,1:n) = 0.0D+00
-        do i = 1, n
-            v(i,i) = 1.0D+00
-        end do
-
-        d(1:n) = 0.0D+00
-        qa = 0.0D+00
-        qb = 0.0D+00
-        qc = 0.0D+00
-        qd0 = 0.0D+00
-        qd1 = 0.0D+00
-        q0(1:n) = x(1:n)
-        q1(1:n) = x(1:n)
-
-        if ( 0 < prin ) then
-            call print2 ( n, x, prin, fx, nf, nl )
+        if (sf <= 0.9d+00*d(1) .or. d(1) <= 0.9d+00*sf) then
+            d(2:n) = 0.0d+00
         end if
         !!
-        !!  The main loop starts here.
+        !!  The inner loop starts here.
         !!
-        do
+        do k = 2, n
 
-            sf = d(1)
-            d(1) = 0.0D+00
-            !!
-            !!  Minimize along the first direction V(*,1).
-            !!
-            jsearch = 1
-            nits = 2
-            d2 = d(1)
-            s = 0.0D+00
-            value = fx
-            fk = .false.
+            y(1:n) = x(1:n)
 
-            call minny ( n, jsearch, nits, d2, s, value, fk, f, x, t, &
-                h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1 )
+            sf = fx
 
-            d(1) = d2
-
-            if ( s <= 0.0D+00 ) then
-                v(1:n,1) = - v(1:n,1)
+            if (0 < kt) then
+                illc = .true.
             end if
 
-            if ( sf <= 0.9D+00 * d(1) .or. d(1) <= 0.9D+00 * sf ) then
-                d(2:n) = 0.0D+00
-            end if
-            !!
-            !!  The inner loop starts here.
-            !!
-            do k = 2, n
+            do
 
-                y(1:n) = x(1:n)
+                kl = k
+                df = 0.0d+00
+                !!
+                !!  A random step follows, to avoid resolution valleys.
+                !!
+                if (illc) then
 
-                sf = fx
-
-                if ( 0 < kt ) then
-                    illc = .true.
-                end if
-
-                do
-
-                    kl = k
-                    df = 0.0D+00
-                    !!
-                    !!  A random step follows, to avoid resolution valleys.
-                    !!
-                    if ( illc ) then
-
-                        do i = 1, n
-                            r = r8_uniform_01 ( seed )
-                            !!           call random_number ( harvest = r )
-                            s = ( 0.1D+00 * ldt + t2 * 10.0D+00 ** kt ) * ( r - 0.5D+00 )
-                            z(i) = s
-                            x(1:n) = x(1:n) + s * v(1:n,i)
-                        end do
-
-                        fx = f ( x, n )
-                        nf = nf + 1
-
-                    end if
-                    !!
-                    !!  Minimize along the "non-conjugate" directions V(*,K),...,V(*,N).
-                    !!
-                    do k2 = k, n
-
-                        sl = fx
-
-                        jsearch = k2
-                        nits = 2
-                        d2 = d(k2)
-                        s = 0.0D+00
-                        value = fx
-                        fk = .false.
-
-                        call minny ( n, jsearch, nits, d2, s, value, fk, f, x, t, &
-                            h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1 )
-
-                        d(k2) = d2
-
-                        if ( illc ) then
-                            s = d(k2) * ( ( s + z(k2) ) ** 2 )
-                        else
-                            s = sl - fx
-                        end if
-
-                        if ( df <= s ) then
-                            df = s
-                            kl = k2
-                        end if
-
+                    do i = 1, n
+                        r = r8_uniform_01 (seed)
+                        !!           call random_number ( harvest = r )
+                        s = (0.1d+00*ldt + t2*10.0d+00**kt)*(r - 0.5d+00)
+                        z(i) = s
+                        x(1:n) = x(1:n) + s*v(1:n, i)
                     end do
-                    !!
-                    !!  If there was not much improvement on the first try, set
-                    !!  ILLC = true and start the inner loop again.
-                    !!
-                    if ( illc ) then
-                        exit
-                    end if
 
-                    if ( abs ( 100.0D+00 * machep * fx ) <= df ) then
-                        exit
-                    end if
+                    fx = f (x, n)
+                    nf = nf + 1
 
-                    illc = .true.
-
-                end do
-
-                if ( k == 2 .and. 1 < prin ) then
-                    call r8vec_print ( n, d, '  The second difference array:' )
                 end if
                 !!
-                !!  Minimize along the "conjugate" directions V(*,1),...,V(*,K-1).
+                !!  Minimize along the "non-conjugate" directions V(*,K),...,V(*,N).
                 !!
-                do k2 = 1, k - 1
+                do k2 = k, n
+
+                    sl = fx
 
                     jsearch = k2
                     nits = 2
                     d2 = d(k2)
-                    s = 0.0D+00
+                    s = 0.0d+00
                     value = fx
                     fk = .false.
 
-                    call minny ( n, jsearch, nits, d2, s, value, fk, f, x, t, &
-                        h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1 )
+                    call minny (n, jsearch, nits, d2, s, value, fk, f, x, t, &
+                        h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1)
 
                     d(k2) = d2
 
-                end do
-
-                f1 = fx
-                fx = sf
-                lds = 0.0D+00
-
-                do i = 1, n
-                    sl = x(i)
-                    x(i) = y(i)
-                    sl = sl - y(i)
-                    y(i) = sl
-                    lds = lds + sl ** 2
-                end do
-
-                lds = sqrt ( lds )
-                !!
-                !!  Discard direction V(*,kl).
-                !!
-                !!  If no random step was taken, V(*,KL) is the "non-conjugate"
-                !!  direction along which the greatest improvement was made.
-                !!
-                if ( small < lds ) then
-
-                    do j = kl - 1, k, -1
-                        v(1:n,j+1) = v(1:n,j)
-                        d(j+1) = d(j)
-                    end do
-
-                    d(k) = 0.0D+00
-
-                    v(1:n,k) = y(1:n) / lds
-                    !!
-                    !!  Minimize along the new "conjugate" direction V(*,k), which is
-                    !!  the normalized vector:  (new x) - (old x).
-                    !!
-                    jsearch = k
-                    nits = 4
-                    d2 = d(k)
-                    value = f1
-                    fk = .true.
-
-                    call minny ( n, jsearch, nits, d2, lds, value, fk, f, x, t, &
-                        h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1 )
-
-                    d(k) = d2
-
-                    if ( lds <= 0.0D+00 ) then
-                        lds = - lds
-                        v(1:n,k) = - v(1:n,k)
+                    if (illc) then
+                        s = d(k2)*((s + z(k2))**2)
+                    else
+                        s = sl - fx
                     end if
 
-                end if
-
-                ldt = ldfac * ldt
-                ldt = max ( ldt, lds )
-
-                if ( 0 < prin ) then
-                    call print2 ( n, x, prin, fx, nf, nl )
-                end if
-
-                t2 = m2 * sqrt ( sum ( x(1:n) ** 2 ) ) + t
-                !!
-                !!  See whether the length of the step taken since starting the
-                !!  inner loop exceeds half the tolerance.
-                !!
-                if ( 0.5D+00 * t2 < ldt ) then
-                    kt = - 1
-                end if
-
-                kt = kt + 1
-
-                if ( ktm < kt ) then
-
-                    if ( 0 < prin ) then
-                        call r8vec_print ( n, x, '  X:' )
+                    if (df <= s) then
+                        df = s
+                        kl = k2
                     end if
 
-                    praxis = fx
-
-                    return
-
+                end do
+                !!
+                !!  If there was not much improvement on the first try, set
+                !!  ILLC = true and start the inner loop again.
+                !!
+                if (illc) then
+                    exit
                 end if
+
+                if (abs (100.0d+00*machep*fx) <= df) then
+                    exit
+                end if
+
+                illc = .true.
 
             end do
-            !!
-            !!  The inner loop ends here.
-            !!
-            !!  Try quadratic extrapolation in case we are in a curved valley.
-            !!
-            call quad ( n, f, x, t, h, v, q0, q1, nl, nf, dmin, ldt, fx, qf1, &
-                qa, qb, qc, qd0, qd1 )
 
-            d(1:n) = 1.0D+00 / sqrt ( d(1:n) )
-
-            dn = maxval ( d(1:n) )
-
-            if ( 3 < prin ) then
-                call r8mat_print ( n, n, v, '  The new direction vectors:' )
+            if (k == 2 .and. 1 < prin) then
+                call r8vec_print (n, d, '  The second difference array:' )
             end if
+            !!
+            !!  Minimize along the "conjugate" directions V(*,1),...,V(*,K-1).
+            !!
+            do k2 = 1, k - 1
 
-            do j = 1, n
-                v(1:n,j) = ( d(j) / dn ) * v(1:n,j)
+                jsearch = k2
+                nits = 2
+                d2 = d(k2)
+                s = 0.0d+00
+                value = fx
+                fk = .false.
+
+                call minny (n, jsearch, nits, d2, s, value, fk, f, x, t, &
+                    h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1)
+
+                d(k2) = d2
+
             end do
-            !!
-            !!  Scale the axes to try to reduce the condition number.
-            !!
-            if ( 1.0D+00 < scbd ) then
 
-                do i = 1, n
-                    z(i) = max ( m4, sqrt ( sum ( v(i,1:n) ** 2 ) ) )
+            f1 = fx
+            fx = sf
+            lds = 0.0d+00
+
+            do i = 1, n
+                sl = x(i)
+                x(i) = y(i)
+                sl = sl - y(i)
+                y(i) = sl
+                lds = lds + sl**2
+            end do
+
+            lds = sqrt (lds)
+            !!
+            !!  Discard direction V(*,kl).
+            !!
+            !!  If no random step was taken, V(*,KL) is the "non-conjugate"
+            !!  direction along which the greatest improvement was made.
+            !!
+            if (small < lds) then
+
+                do j = kl - 1, k, -1
+                    v(1:n, j + 1) = v(1:n, j)
+                    d(j + 1) = d(j)
                 end do
 
-                s = minval ( z(1:n) )
+                d(k) = 0.0d+00
 
-                do i = 1, n
+                v(1:n, k) = y(1:n)/lds
+                !!
+                !!  Minimize along the new "conjugate" direction V(*,k), which is
+                !!  the normalized vector:  (new x) - (old x).
+                !!
+                jsearch = k
+                nits = 4
+                d2 = d(k)
+                value = f1
+                fk = .true.
 
-                    sl = s / z(i)
-                    z(i) = 1.0D+00 / sl
+                call minny (n, jsearch, nits, d2, lds, value, fk, f, x, t, &
+                    h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1)
 
-                    if ( scbd < z(i) ) then
-                        sl = 1.0D+00 / scbd
-                        z(i) = scbd
-                    end if
+                d(k) = d2
 
-                    v(i,1:n) = sl * v(i,1:n)
-
-                end do
+                if (lds <= 0.0d+00) then
+                    lds = -lds
+                    v(1:n, k) = -v(1:n, k)
+                end if
 
             end if
-            !!
-            !!  Calculate a new set of orthogonal directions before repeating
-            !!  the main loop.
-            !!
-            !!  Transpose V for MINFIT:
-            !!
-            v(1:n,1:n) = transpose ( v(1:n,1:n) )
-            !!
-            !!  Call MINFIT to find the singular value decomposition of V.
-            !!
-            !!  This gives the principal values and principal directions of the
-            !!  approximating quadratic form without squaring the condition number.
-            !!
-            call minfit ( n, vsmall, v, d )
-            !!
-            !!  Unscale the axes.
-            !!
-            if ( 1.0D+00 < scbd ) then
 
-                do i = 1, n
-                    v(i,1:n) = z(i) * v(i,1:n)
-                end do
+            ldt = ldfac*ldt
+            ldt = max (ldt, lds)
 
-                do i = 1, n
+            if (0 < prin) then
+                call print2 (n, x, prin, fx, nf, nl)
+            end if
 
-                    s = sqrt ( sum ( v(1:n,i) ** 2 ) )
-                    d(i) = s * d(i)
-                    v(1:n,i) = v(1:n,i) / s
+            t2 = m2*sqrt (sum (x(1:n)**2)) + t
+            !!
+            !!  See whether the length of the step taken since starting the
+            !!  inner loop exceeds half the tolerance.
+            !!
+            if (0.5d+00*t2 < ldt) then
+                kt = -1
+            end if
 
-                end do
+            kt = kt + 1
+
+            if (ktm < kt) then
+
+                if (0 < prin) then
+                    call r8vec_print (n, x, '  X:' )
+                end if
+
+                praxis = fx
+
+                return
 
             end if
+
+        end do
+        !!
+        !!  The inner loop ends here.
+        !!
+        !!  Try quadratic extrapolation in case we are in a curved valley.
+        !!
+        call quad (n, f, x, t, h, v, q0, q1, nl, nf, dmin, ldt, fx, qf1, &
+            qa, qb, qc, qd0, qd1)
+
+        d(1:n) = 1.0d+00/sqrt (d(1:n))
+
+        dn = maxval (d(1:n))
+
+        if (3 < prin) then
+            call r8mat_print (n, n, v, '  The new direction vectors:' )
+        end if
+
+        do j = 1, n
+            v(1:n, j) = (d(j)/dn)*v(1:n, j)
+        end do
+        !!
+        !!  Scale the axes to try to reduce the condition number.
+        !!
+        if (1.0d+00 < scbd) then
+
+            do i = 1, n
+                z(i) = max (m4, sqrt (sum (v(i, 1:n)**2)))
+            end do
+
+            s = minval (z(1:n))
 
             do i = 1, n
 
-                dni = dn * d(i)
+                sl = s/z(i)
+                z(i) = 1.0d+00/sl
 
-                if ( large < dni ) then
-                    d(i) = vsmall
-                else if ( dni < small ) then
-                    d(i) = vlarge
-                else
-                    d(i) = 1.0D+00 / dni ** 2
+                if (scbd < z(i)) then
+                    sl = 1.0d+00/scbd
+                    z(i) = scbd
                 end if
+
+                v(i, 1:n) = sl*v(i, 1:n)
 
             end do
-            !!
-            !!  Sort the singular values and singular vectors.
-            !!
-            call svsort ( n, d, v )
-            !!
-            !!  Determine the smallest eigenvalue.
-            !!
-            dmin = max ( d(n), small )
-            !!
-            !!  The ratio of the smallest to largest eigenvalue determines whether
-            !!  the system is ill conditioned.
-            !!
-            if ( dmin < m2 * d(1) ) then
-                illc = .true.
+
+        end if
+        !!
+        !!  Calculate a new set of orthogonal directions before repeating
+        !!  the main loop.
+        !!
+        !!  Transpose V for MINFIT:
+        !!
+        v(1:n, 1:n) = transpose (v(1:n, 1:n))
+        !!
+        !!  Call MINFIT to find the singular value decomposition of V.
+        !!
+        !!  This gives the principal values and principal directions of the
+        !!  approximating quadratic form without squaring the condition number.
+        !!
+        call minfit (n, vsmall, v, d)
+        !!
+        !!  Unscale the axes.
+        !!
+        if (1.0d+00 < scbd) then
+
+            do i = 1, n
+                v(i, 1:n) = z(i)*v(i, 1:n)
+            end do
+
+            do i = 1, n
+
+                s = sqrt (sum (v(1:n, i)**2))
+                d(i) = s*d(i)
+                v(1:n, i) = v(1:n, i)/s
+
+            end do
+
+        end if
+
+        do i = 1, n
+
+            dni = dn*d(i)
+
+            if (large < dni) then
+                d(i) = vsmall
+            else if (dni < small) then
+                d(i) = vlarge
             else
-                illc = .false.
+                d(i) = 1.0d+00/dni**2
             end if
 
-            if ( 1 < prin ) then
+        end do
+        !!
+        !!  Sort the singular values and singular vectors.
+        !!
+        call svsort (n, d, v)
+        !!
+        !!  Determine the smallest eigenvalue.
+        !!
+        dmin = max (d(n), small)
+        !!
+        !!  The ratio of the smallest to largest eigenvalue determines whether
+        !!  the system is ill conditioned.
+        !!
+        if (dmin < m2*d(1)) then
+            illc = .true.
+        else
+            illc = .false.
+        end if
 
-                if ( 1.0D+00 < scbd ) then
-                    call r8vec_print ( n, z, '  The scale factors:' )
-                end if
+        if (1 < prin) then
 
-                call r8vec_print ( n, d, '  Principal values of the quadratic form:' )
-
+            if (1.0d+00 < scbd) then
+                call r8vec_print (n, z, '  The scale factors:' )
             end if
 
-            if ( 3 < prin ) then
-                call r8mat_print ( n, n, v, '  The principal axes:' )
-            end if
+            call r8vec_print (n, d, '  Principal values of the quadratic form:' )
+
+        end if
+
+        if (3 < prin) then
+            call r8mat_print (n, n, v, '  The principal axes:' )
+        end if
         !!
         !!  The main loop ends here.
         !!
-        end do
+    end do
 
-        if ( 0 < prin ) then
-            call r8vec_print ( n, x, '  X:' )
-        end if
+    if (0 < prin) then
+        call r8vec_print (n, x, '  X:' )
+    end if
 
-        praxis = fx
+    praxis = fx
 
-        return
     end function praxis
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> PRINT2 prints certain data about the progress of the iteration.
     !!
     !!  Licensing:
@@ -1500,35 +1496,34 @@ contains
     !!
     !!    Input, integer ( kind = 4 ) NL, the number of linear searches.
     !!
-    subroutine print2 ( n, x, prin, fx, nf, nl )
+    subroutine print2 (n, x, prin, fx, nf, nl)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) n
+    integer (kind=4) n
 
-        real ( kind = 8 ) fx
-        integer ( kind = 4 ) nf
-        integer ( kind = 4 ) nl
-        integer ( kind = 4 ) prin
-        real ( kind = 8 ) x(n)
+    real (kind=8) fx
+    integer (kind=4) nf
+    integer (kind=4) nl
+    integer (kind=4) prin
+    real (kind=8) x(n)
 
-        write ( *, '(a)' ) ' '
-        write ( *, '(a,i8)' ) '  Linear searches      ', nl
-        write ( *, '(a,i8)' ) '  Function evaluations ', nf
+    write(*, '(a)' ) ' '
+    write(*, '(a,i8)' ) '  Linear searches      ', nl
+    write(*, '(a,i8)' ) '  Function evaluations ', nf
 
-        if ( n <= 4 .or. 2 < prin ) then
-            write ( *, '(a)' ) ' '
-            write ( *, '(a)' ) 'X:'
-            write ( *, '(5g14.6)' ) x(1:n)
-        end if
+    if (n <= 4 .or. 2 < prin) then
+        write(*, '(a)' ) ' '
+        write(*, '(a)' ) 'X:'
+        write(*, '(5g14.6)' ) x(1:n)
+    end if
 
-        write ( *, '(a)' ) ' '
-        write ( *, '(a,g14.6)' ) '  The function value FX: ', fx
+    write(*, '(a)' ) ' '
+    write(*, '(a,g14.6)' ) '  The function value FX: ', fx
 
-        return
     end subroutine print2
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> QUAD seeks to minimize the scalar function F along a particular curve.
     !!
     !!  Discussion:
@@ -1594,86 +1589,85 @@ contains
     !!
     !!    Input/output, real ( kind = 8 ) QF1, QA, QB, QC, QD0, QD1 ?
     !!
-    subroutine quad ( n, f, x, t, h, v, q0, q1, nl, nf, dmin, ldt, fx, qf1, &
-        qa, qb, qc, qd0, qd1 )
+    subroutine quad (n, f, x, t, h, v, q0, q1, nl, nf, dmin, ldt, fx, qf1, &
+        qa, qb, qc, qd0, qd1)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) n
+    integer (kind=4) n
 
-        real ( kind = 8 ) dmin
-        real ( kind = 8 ), external :: f
-        logical fk
-        real ( kind = 8 ) fx
-        real ( kind = 8 ) h
-        integer ( kind = 4 ) i
-        integer ( kind = 4 ) jsearch
-        real ( kind = 8 ) l
-        real ( kind = 8 ) ldt
-        integer ( kind = 4 ) nf
-        integer ( kind = 4 ) nits
-        integer ( kind = 4 ) nl
-        real ( kind = 8 ) q0(n)
-        real ( kind = 8 ) q1(n)
-        real ( kind = 8 ) qa
-        real ( kind = 8 ) qb
-        real ( kind = 8 ) qc
-        real ( kind = 8 ) qd0
-        real ( kind = 8 ) qd1
-        real ( kind = 8 ) qf1
-        real ( kind = 8 ) s
-        real ( kind = 8 ) t
-        real ( kind = 8 ) temp
-        real ( kind = 8 ) v(n,n)
-        real ( kind = 8 ) value
-        real ( kind = 8 ) x(n)
+    real (kind=8) dmin
+    real (kind=8), external :: f
+    logical fk
+    real (kind=8) fx
+    real (kind=8) h
+    integer (kind=4) i
+    integer (kind=4) jsearch
+    real (kind=8) l
+    real (kind=8) ldt
+    integer (kind=4) nf
+    integer (kind=4) nits
+    integer (kind=4) nl
+    real (kind=8) q0(n)
+    real (kind=8) q1(n)
+    real (kind=8) qa
+    real (kind=8) qb
+    real (kind=8) qc
+    real (kind=8) qd0
+    real (kind=8) qd1
+    real (kind=8) qf1
+    real (kind=8) s
+    real (kind=8) t
+    real (kind=8) temp
+    real (kind=8) v(n, n)
+    real (kind=8) value
+    real (kind=8) x(n)
 
-        temp = fx
-        fx   = qf1
-        qf1  = temp
+    temp = fx
+    fx = qf1
+    qf1 = temp
 
-        call r8vec_swap ( n, x, q1 )
+    call r8vec_swap (n, x, q1)
 
-        qd1 = sqrt ( sum ( ( x(1:n) - q1(1:n) ) ** 2 ) )
+    qd1 = sqrt (sum ((x(1:n) - q1(1:n))**2))
 
-        l = qd1
-        s = 0.0D+00
+    l = qd1
+    s = 0.0d+00
 
-        if ( qd0 <= 0.0D+00 .or. qd1 <= 0.0D+00 .or. nl < 3 * n * n ) then
+    if (qd0 <= 0.0d+00 .or. qd1 <= 0.0d+00 .or. nl < 3*n*n) then
 
-            fx = qf1
-            qa = 0.0D+00
-            qb = 0.0D+00
-            qc = 1.0D+00
+        fx = qf1
+        qa = 0.0d+00
+        qb = 0.0d+00
+        qc = 1.0d+00
 
-        else
+    else
 
-            jsearch = -1
-            nits = 2
-            value = qf1
-            fk = .true.
+        jsearch = -1
+        nits = 2
+        value = qf1
+        fk = .true.
 
-            call minny ( n, jsearch, nits, s, l, value, fk, f, x, t, &
-                h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1 )
+        call minny (n, jsearch, nits, s, l, value, fk, f, x, t, &
+            h, v, q0, q1, nl, nf, dmin, ldt, fx, qa, qb, qc, qd0, qd1)
 
-            qa =                 l * ( l - qd1 )       / ( qd0 + qd1 ) / qd0
-            qb = - ( l + qd0 )     * ( l - qd1 ) / qd1                 / qd0
-            qc =   ( l + qd0 ) * l               / qd1 / ( qd0 + qd1 )
+        qa = l*(l - qd1)/(qd0 + qd1)/qd0
+        qb = -(l + qd0)*(l - qd1)/qd1/qd0
+        qc = (l + qd0)*l/qd1/(qd0 + qd1)
 
-        end if
+    end if
 
-        qd0 = qd1
+    qd0 = qd1
 
-        do i = 1, n
-            s = q0(i)
-            q0(i) = x(i)
-            x(i) = qa * s + qb * x(i) + qc * q1(i)
-        end do
+    do i = 1, n
+        s = q0(i)
+        q0(i) = x(i)
+        x(i) = qa*s + qb*x(i) + qc*q1(i)
+    end do
 
-        return
     end subroutine quad
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> R8_HYPOT returns the value of sqrt ( X^2 + Y^2).
     !!
     !!  Licensing:
@@ -1694,39 +1688,38 @@ contains
     !!
     !!    Output, real ( kind = 8 ) R8_HYPOT, the value of sqrt ( X^2 + Y^2 ).
     !!
-    function r8_hypot ( x, y )
+    function r8_hypot (x, y)
 
-        implicit none
+    implicit none
 
-        real ( kind = 8 ) a
-        real ( kind = 8 ) b
-        real ( kind = 8 ) c
-        real ( kind = 8 ) r8_hypot
-        real ( kind = 8 ) x
-        real ( kind = 8 ) y
+    real (kind=8) a
+    real (kind=8) b
+    real (kind=8) c
+    real (kind=8) r8_hypot
+    real (kind=8) x
+    real (kind=8) y
 
-        if ( abs ( x ) < abs ( y ) ) then
-            a = abs ( y )
-            b = abs ( x )
-        else
-            a = abs ( x )
-            b = abs ( y )
-        end if
-        !!
-        !!  A contains the larger value.
-        !!
-        if ( a == 0.0D+00 ) then
-            c = 0.0D+00
-        else
-            c = a * sqrt ( 1.0D+00 + ( b / a ) ** 2 )
-        end if
+    if (abs (x) < abs (y)) then
+        a = abs (y)
+        b = abs (x)
+    else
+        a = abs (x)
+        b = abs (y)
+    end if
+    !!
+    !!  A contains the larger value.
+    !!
+    if (a == 0.0d+00) then
+        c = 0.0d+00
+    else
+        c = a*sqrt (1.0d+00 + (b/a)**2)
+    end if
 
-        r8_hypot = c
+    r8_hypot = c
 
-        return
     end function r8_hypot
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> R8_UNIFORM_01 returns a unit pseudorandom R8.
     !!
     !!  Discussion:
@@ -1796,36 +1789,35 @@ contains
     !!    Output, real ( kind = 8 ) R8_UNIFORM_01, a new pseudorandom variate,
     !!    strictly between 0 and 1.
     !!
-    function r8_uniform_01 ( seed )
+    function r8_uniform_01 (seed)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ), parameter :: i4_huge = 2147483647
-        integer ( kind = 4 ) k
-        real ( kind = 8 ) r8_uniform_01
-        integer ( kind = 4 ) seed
+    integer (kind=4), parameter :: i4_huge = 2147483647
+    integer (kind=4) k
+    real (kind=8) r8_uniform_01
+    integer (kind=4) seed
 
-        if ( seed == 0 ) then
-            write ( *, '(a)' ) ' '
-            write ( *, '(a)' ) 'R8_UNIFORM_01 - Fatal error!!'
-            write ( *, '(a)' ) '  Input value of SEED = 0.'
-            stop 1
-        end if
+    if (seed == 0) then
+        write(*, '(a)' ) ' '
+        write(*, '(a)' ) 'R8_UNIFORM_01 - Fatal error!!'
+        write(*, '(a)' ) '  Input value of SEED = 0.'
+        stop 1
+    end if
 
-        k = seed / 127773
+    k = seed/127773
 
-        seed = 16807 * ( seed - k * 127773 ) - k * 2836
+    seed = 16807*(seed - k*127773) - k*2836
 
-        if ( seed < 0 ) then
-            seed = seed + i4_huge
-        end if
+    if (seed < 0) then
+        seed = seed + i4_huge
+    end if
 
-        r8_uniform_01 = real ( seed, kind = 8 ) * 4.656612875D-10
+    r8_uniform_01 = real (seed, kind=8)*4.656612875d-10
 
-        return
     end function r8_uniform_01
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> R8MAT_PRINT prints an R8MAT.
     !!
     !!  Discussion:
@@ -1854,22 +1846,21 @@ contains
     !!
     !!    Input, character ( len = * ) TITLE, a title.
     !!
-    subroutine r8mat_print ( m, n, a, title )
+    subroutine r8mat_print (m, n, a, title)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) m
-        integer ( kind = 4 ) n
+    integer (kind=4) m
+    integer (kind=4) n
 
-        real ( kind = 8 ) a(m,n)
-        character ( len = * ) title
+    real (kind=8) a(m, n)
+    character (len=*) title
 
-        call r8mat_print_some ( m, n, a, 1, 1, m, n, title )
+    call r8mat_print_some (m, n, a, 1, 1, m, n, title)
 
-        return
     end subroutine r8mat_print
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> R8MAT_PRINT_SOME prints some of an R8MAT.
     !!
     !!  Discussion:
@@ -1900,79 +1891,78 @@ contains
     !!
     !!    Input, character ( len = * ) TITLE, a title.
     !!
-    subroutine r8mat_print_some ( m, n, a, ilo, jlo, ihi, jhi, title )
+    subroutine r8mat_print_some (m, n, a, ilo, jlo, ihi, jhi, title)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ), parameter :: incx = 5
-        integer ( kind = 4 ) m
-        integer ( kind = 4 ) n
+    integer (kind=4), parameter :: incx = 5
+    integer (kind=4) m
+    integer (kind=4) n
 
-        real ( kind = 8 ) a(m,n)
-        character ( len = 14 ) ctemp(incx)
-        integer ( kind = 4 ) i
-        integer ( kind = 4 ) i2hi
-        integer ( kind = 4 ) i2lo
-        integer ( kind = 4 ) ihi
-        integer ( kind = 4 ) ilo
-        integer ( kind = 4 ) inc
-        integer ( kind = 4 ) j
-        integer ( kind = 4 ) j2
-        integer ( kind = 4 ) j2hi
-        integer ( kind = 4 ) j2lo
-        integer ( kind = 4 ) jhi
-        integer ( kind = 4 ) jlo
-        character ( len = * ) title
+    real (kind=8) a(m, n)
+    character (len=14) ctemp(incx)
+    integer (kind=4) i
+    integer (kind=4) i2hi
+    integer (kind=4) i2lo
+    integer (kind=4) ihi
+    integer (kind=4) ilo
+    integer (kind=4) inc
+    integer (kind=4) j
+    integer (kind=4) j2
+    integer (kind=4) j2hi
+    integer (kind=4) j2lo
+    integer (kind=4) jhi
+    integer (kind=4) jlo
+    character (len=*) title
 
-        write ( *, '(a)' ) ' '
-        write ( *, '(a)' ) trim ( title )
+    write(*, '(a)' ) ' '
+    write(*, '(a)' ) trim (title)
 
-        do j2lo = max ( jlo, 1 ), min ( jhi, n ), incx
+    do j2lo = max (jlo, 1), min (jhi, n), incx
 
-            j2hi = j2lo + incx - 1
-            j2hi = min ( j2hi, n )
-            j2hi = min ( j2hi, jhi )
+        j2hi = j2lo + incx - 1
+        j2hi = min (j2hi, n)
+        j2hi = min (j2hi, jhi)
 
-            inc = j2hi + 1 - j2lo
+        inc = j2hi + 1 - j2lo
 
-            write ( *, '(a)' ) ' '
+        write(*, '(a)' ) ' '
 
-            do j = j2lo, j2hi
-                j2 = j + 1 - j2lo
-                write ( ctemp(j2), '(i8,6x)' ) j
-            end do
+        do j = j2lo, j2hi
+            j2 = j + 1 - j2lo
+            write(ctemp(j2), '(i8,6x)' ) j
+        end do
 
-            write ( *, '(''  Col   '',5a14)' ) ctemp(1:inc)
-            write ( *, '(a)' ) '  Row'
-            write ( *, '(a)' ) ' '
+        write(*, '(''  Col   '',5a14)' ) ctemp(1:inc)
+        write(*, '(a)' ) '  Row'
+        write(*, '(a)' ) ' '
 
-            i2lo = max ( ilo, 1 )
-            i2hi = min ( ihi, m )
+        i2lo = max (ilo, 1)
+        i2hi = min (ihi, m)
 
-            do i = i2lo, i2hi
+        do i = i2lo, i2hi
 
-                do j2 = 1, inc
+            do j2 = 1, inc
 
-                    j = j2lo - 1 + j2
+                j = j2lo - 1 + j2
 
-                    if ( a(i,j) == real ( int ( a(i,j) ), kind = 8 ) ) then
-                        write ( ctemp(j2), '(f8.0,6x)' ) a(i,j)
-                    else
-                        write ( ctemp(j2), '(g14.6)' ) a(i,j)
-                    end if
-
-                end do
-
-                write ( *, '(i5,1x,5a14)' ) i, ( ctemp(j), j = 1, inc )
+                if (a(i, j) == real (int (a(i, j)), kind=8)) then
+                    write(ctemp(j2), '(f8.0,6x)' ) a(i, j)
+                else
+                    write(ctemp(j2), '(g14.6)' ) a(i, j)
+                end if
 
             end do
+
+            write(*, '(i5,1x,5a14)' ) i, (ctemp(j), j=1, inc)
 
         end do
 
-        return
+    end do
+
     end subroutine r8mat_print_some
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> R8VEC_PRINT prints an R8VEC.
     !!
     !!  Discussion:
@@ -1999,27 +1989,26 @@ contains
     !!
     !!    Input, character ( len = * ) TITLE, a title.
     !!
-    subroutine r8vec_print ( n, a, title )
+    subroutine r8vec_print (n, a, title)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) n
+    integer (kind=4) n
 
-        real ( kind = 8 ) a(n)
-        integer ( kind = 4 ) i
-        character ( len = * ) title
+    real (kind=8) a(n)
+    integer (kind=4) i
+    character (len=*) title
 
-        write ( *, '(a)' ) ' '
-        write ( *, '(a)' ) trim ( title )
-        write ( *, '(a)' ) ' '
-        do i = 1, n
-            write ( *, '(2x,i8,2x,g16.8)' ) i, a(i)
-        end do
+    write(*, '(a)' ) ' '
+    write(*, '(a)' ) trim (title)
+    write(*, '(a)' ) ' '
+    do i = 1, n
+        write(*, '(2x,i8,2x,g16.8)' ) i, a(i)
+    end do
 
-        return
     end subroutine r8vec_print
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> R8VEC_SWAP swaps the entries of two R8VECs.
     !!
     !!  Discussion:
@@ -2044,24 +2033,23 @@ contains
     !!
     !!    Input/output, real ( kind = 8 ) A1(N), A2(N), the vectors to swap.
     !!
-    subroutine r8vec_swap ( n, a1, a2 )
+    subroutine r8vec_swap (n, a1, a2)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) n
+    integer (kind=4) n
 
-        real ( kind = 8 ) a1(n)
-        real ( kind = 8 ) a2(n)
-        real ( kind = 8 ) a3(n)
+    real (kind=8) a1(n)
+    real (kind=8) a2(n)
+    real (kind=8) a3(n)
 
-        a3(1:n) = a1(1:n)
-        a1(1:n) = a2(1:n)
-        a2(1:n) = a3(1:n)
+    a3(1:n) = a1(1:n)
+    a1(1:n) = a2(1:n)
+    a2(1:n) = a3(1:n)
 
-        return
     end subroutine r8vec_swap
 
-    !----------------------------------------------------------------------------------------
+    ! ----------------------------------------------------------------------------------------
     !> SVSORT descending sorts singular values D and adjusts V.
     !!
     !!  Discussion:
@@ -2100,44 +2088,43 @@ contains
     !!    moved to D(J) on output, then the input column V(*,I) is moved to
     !!    the output column V(*,J).
     !!
-    subroutine svsort ( n, d, v )
+    subroutine svsort (n, d, v)
 
-        implicit none
+    implicit none
 
-        integer ( kind = 4 ) n
+    integer (kind=4) n
 
-        real ( kind = 8 ) d(n)
-        integer ( kind = 4 ) i
-        integer ( kind = 4 ) j
-        integer ( kind = 4 ) j2
-        integer ( kind = 4 ) j3
-        real ( kind = 8 ) t
-        real ( kind = 8 ) v(n,n)
+    real (kind=8) d(n)
+    integer (kind=4) i
+    integer (kind=4) j
+    integer (kind=4) j2
+    integer (kind=4) j3
+    real (kind=8) t
+    real (kind=8) v(n, n)
 
-        do j = 1, n - 1
+    do j = 1, n - 1
 
-            j3 = j;
-            do j2 = j + 1, n
-                if ( d(j3) < d(j2) ) then
-                    j3 = j2
-                end if
-            end do
-
-            t     = d(j)
-            d(j)  = d(j3)
-            d(j3) = t
-
-            do i = 1, n
-                t       = v(i,j)
-                v(i,j)  = v(i,j3)
-                v(i,j3) = t
-            end do
-
+        j3 = j
+        do j2 = j + 1, n
+            if (d(j3) < d(j2)) then
+                j3 = j2
+            end if
         end do
 
-        return
+        t = d(j)
+        d(j) = d(j3)
+        d(j3) = t
+
+        do i = 1, n
+            t = v(i, j)
+            v(i, j) = v(i, j3)
+            v(i, j3) = t
+        end do
+
+    end do
+
     end subroutine svsort
 
-end module EFTCAMB_praxis_minimizer
+    end module EFTCAMB_praxis_minimizer
 
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------

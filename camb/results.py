@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import ctypes
 import logging
 from ctypes import POINTER, byref, c_bool, c_double, c_float, c_int
@@ -27,8 +25,9 @@ from .baseconfig import (
     numpy_1d_int,
     numpy_2d,
 )
-from .baseconfig import CAMBUnknownArgumentError as CAMBUnknownArgumentError
 from .model import CAMBparams, set_default_params
+
+logger = logging.getLogger(__name__)
 
 int_arg = POINTER(c_int)
 d_arg = POINTER(c_double)
@@ -36,7 +35,7 @@ d_arg = POINTER(c_double)
 
 class _MatterTransferData(CAMB_Structure):
     # contains complex types with pointers, so just set up dummy
-    _fields_ = [
+    _fields_ = (
         ("num_q_trans", c_int),
         ("q_trans", POINTER(c_double)),
         ("sigma_8", POINTER(c_double)),
@@ -45,11 +44,11 @@ class _MatterTransferData(CAMB_Structure):
         ("sigma_8_size", c_int),
         ("sigma2_vdelta_8_size", c_int),
         ("TransferData_size", c_int * 3),
-    ]
+    )
 
 
 class _ClTransferData(CAMB_Structure):
-    _fields_ = [
+    _fields_ = (
         ("NumSources", c_int),
         ("q_size", c_int),
         ("q", POINTER(c_double)),
@@ -57,7 +56,7 @@ class _ClTransferData(CAMB_Structure):
         ("delta_p_l_k", POINTER(c_double)),
         ("l_size", c_int),
         ("L", POINTER(c_int)),
-    ]
+    )
 
 
 def save_cmb_power_array(filename, array, labels, lmin=0):
@@ -179,12 +178,12 @@ class CAMBdata(F2003Class):
 
     _fortran_class_module_ = "results"
 
-    _fields_ = [
+    _fields_ = (
         ("Params", CAMBparams),
         (
             "ThermoDerivedParams",
             c_double * model.nthermo_derived,
-            "array of derived parameters, see :meth:`results.CAMBdata.get_derived_params` to get as a dictionary",
+            "array of derived parameters, see :meth:`~camb.results.CAMBdata.get_derived_params` to get as a dictionary",
         ),
         ("flat", c_bool, "flat universe"),
         ("closed", c_bool, "closed universe"),
@@ -209,8 +208,9 @@ class CAMBdata(F2003Class):
         ("curvature_radius", c_double, r":math:`1/\sqrt{|K|}`"),
         ("Ksign", c_double, "Ksign = 1,0 or -1"),
         ("tau0", c_double, "conformal time today"),
-        ("chi0", c_double, "comoving angular diameter distance of big bang; rofChi(tau0/curvature_radius)"),
+        ("DMt0", c_double, "comoving angular diameter distance to the big bang"),
         ("scale", c_double, "relative to flat. e.g. for scaling L sampling"),
+        ("curv_flat_DM_ratio", c_double, "DMt0/tau0 ratio used to measure curvature effects on geometry"),
         ("akthom", c_double, "sigma_T * (number density of protons now)"),
         ("fHe", c_double, "n_He_tot / n_H_tot"),
         ("Nnow", c_double, "number density today"),
@@ -226,13 +226,13 @@ class CAMBdata(F2003Class):
         ("PK_redshifts_index", c_int * model.max_transfer_redshifts, "Indices of the requested PK_redshifts"),
         ("OnlyTransfers", c_bool, "Only calculating transfer functions, not power spectra"),
         ("HasScalarTimeSources", c_bool, "calculate and save time source functions, not power spectra"),
-    ]
+    )
 
     # Note there are many more fields in Fortran. Since F2003Class is memory-managed by Fortran, we don't need
     # need to define them all in python.
     # _methods_ refer to the imported functions in the corresponding fortran class.
 
-    _methods_ = [
+    _methods_ = (
         ("AngularDiameterDistance", [d_arg], c_double),
         ("AngularDiameterDistanceArr", [numpy_1d, numpy_1d, int_arg]),
         ("AngularDiameterDistance2", [d_arg, d_arg], c_double),
@@ -254,7 +254,7 @@ class CAMBdata(F2003Class):
         ("get_lmax_lensed", [], c_int),
         ("get_zstar", [d_arg], c_double),
         ("SetParams", [POINTER(CAMBparams), int_arg, int_arg, int_arg, int_arg]),
-    ]
+    )
 
     def __init__(self):
         set_default_params(self.Params)
@@ -275,7 +275,7 @@ class CAMBdata(F2003Class):
     def get_derived_params(self):
         """
         :return: dictionary of derived parameter values, indexed by name (age, zstar, thetastar, etc.)
-                 Definitions of derived parmeters follow those in the Planck parameter papers.
+                 Definitions of derived parameters follow those in the Planck parameter papers.
                  Note that all `theta__` derived parameters here are scaled by a factor of 100 for historical reasons.
         """
         return dict(zip(model.derived_names, self.ThermoDerivedParams))
@@ -295,15 +295,15 @@ class CAMBdata(F2003Class):
         CAMB_GetBackgroundOutputs(byref(self), outputs, byref(c_int(n)))
         return outputs
 
-    def get_BAO(self, redshifts, params):
+    def get_BAO(self, redshifts, params=None):
         """
         Get BAO parameters at given redshifts, using parameters in params
 
         :param redshifts: list of redshifts
-        :param params: optional :class:`~.model.CAMBparams` instance to use
+        :param params: optional :class:`~.model.CAMBparams` instance to use (default: current Params)
         :return: array of rs/DV, H, DA, F_AP for each redshift as 2D array
         """
-        P = params.copy()
+        P = (params if params is not None else self.Params).copy()
         P.z_outputs = redshifts
         self.calc_background(P)
         return self.get_background_outputs()
@@ -350,6 +350,10 @@ class CAMBdata(F2003Class):
         :return: non-zero if error, zero if OK
         """
         self._check_params(params)
+        if ctypes.addressof(params) == ctypes.addressof(self.Params):
+            # self.Params is a view of the Fortran CAMBdata%CP, which CAMB_GetResults overwrites between its
+            # tensor, vector and scalar passes, so pass a copy
+            params = params.copy()
         if not (only_transfers or only_time_sources):
             self._check_powers(params)
         if CAMBdata_gettransfers(
@@ -404,7 +408,7 @@ class CAMBdata(F2003Class):
             and self.Params.WantCls
             and not getattr(self, "_suppress_power_warn", False)
         ):
-            logging.warning(
+            logger.warning(
                 "power_spectra_from_transfer with non-linear lensing does not recalculate the non-linear correction"
             )
             self._suppress_power_warn = True
@@ -421,7 +425,7 @@ class CAMBdata(F2003Class):
             elif CMB_unit == "K":
                 CMB_unit = self.Params.TCMB
             else:
-                raise CAMBValueError("Unknown CMB_unit: %s" % CMB_unit)
+                raise CAMBValueError(f"Unknown CMB_unit: {CMB_unit}")
         return CMB_unit
 
     def _scale_cls(self, cls, CMB_unit=None, raw_cl=False, lens_potential=False):
@@ -453,7 +457,7 @@ class CAMBdata(F2003Class):
         if lmax is None:
             lmax = lmax_calc
         elif lmax > lmax_calc:
-            logging.warning("getting CMB power spectra to higher L than calculated, may be inaccurate/zeroed.")
+            logger.warning("getting CMB power spectra to higher L than calculated, may be inaccurate/zeroed.")
         return lmax
 
     def save_cmb_power_spectra(self, filename, lmax=None, CMB_unit="muK"):
@@ -573,9 +577,13 @@ class CAMBdata(F2003Class):
         """
 
         old_boost = self.Params.Accuracy.lAccuracyBoost
+        old_want_scalars = self.Params.WantScalars
         try:
             if lAccuracyBoost:
                 self.Params.Accuracy.lAccuracyBoost = lAccuracyBoost
+            # the evolution is of scalar modes; a transfer-only or tensor-only run leaves WantScalars False,
+            # and GetNumEqns then leaves the scalar hierarchy sizes unset
+            self.Params.WantScalars = True
             if not isinstance(vars, (tuple, list)):
                 vars = [vars]
             import sympy
@@ -617,6 +625,12 @@ class CAMBdata(F2003Class):
             outputs = np.empty((k.shape[0], times.shape[0], nvars))
             if times[indices[0]] <= 1e-8:
                 raise CAMBError("Initial time nearly zero or negative for time evolution calculation")
+            if not self.tau0:
+                raise CAMBError("Background must be calculated before calling get_time_evolution")
+            if times[indices[-1]] > self.tau0 * (1 + 1e-8):
+                raise CAMBError("Requested time is later than today (conformal time tau0) for time evolution")
+            if np.any(k <= 0):
+                raise CAMBError("Wavenumbers must be positive for time evolution calculation")
             if CAMB_TimeEvolution(
                 byref(self),
                 byref(c_int(k.shape[0])),
@@ -634,6 +648,7 @@ class CAMBdata(F2003Class):
             outputs = outputs[:, i_rev, :]
         finally:
             self.Params.Accuracy.lAccuracyBoost = old_boost
+            self.Params.WantScalars = old_want_scalars
         if np.isscalar(q):
             return outputs[0, :, :][:, ix]
         else:
@@ -668,8 +683,10 @@ class CAMBdata(F2003Class):
             vars = [vars]
         if unknown := set(vars).difference(model.background_names):
             raise CAMBError(f"Unknown names {unknown}; valid names are {model.background_names}")
+        eta = np.ascontiguousarray(np.atleast_1d(eta), dtype=np.float64)
         outputs = np.zeros((eta.shape[0], 9))
         CAMB_BackgroundThermalEvolution(byref(self), byref(c_int(eta.shape[0])), eta, outputs)
+        config.check_global_error("get_background_time_evolution")
         indices = [model.background_names.index(var) for var in vars]
         if format == "dict":
             return {var: outputs[:, index] for var, index in zip(vars, indices)}
@@ -710,7 +727,7 @@ class CAMBdata(F2003Class):
             vars = [vars]
         if unknown := set(vars).difference(model.density_names):
             raise CAMBError(f"Unknown names {unknown}; valid names are {model.density_names}")
-        arr = np.atleast_1d(a)
+        arr = np.ascontiguousarray(np.atleast_1d(a), dtype=np.float64)
         outputs = np.zeros((arr.shape[0], 8))
         self.f_GetBackgroundDensities(byref(c_int(arr.shape[0])), arr, outputs)
         indices = [model.density_names.index(var) for var in vars]
@@ -735,9 +752,9 @@ class CAMBdata(F2003Class):
         :return: rho, w arrays at redshifts :math:`1/a-1` [or scalars if :math:`a` is scalar]
         """
         if scalar := np.isscalar(a):
-            scales = np.array([a])
+            scales = np.array([a], dtype=np.float64)
         else:
-            scales = np.ascontiguousarray(a)
+            scales = np.ascontiguousarray(a, dtype=np.float64)
         rho = np.zeros(scales.shape)
         w = np.zeros(scales.shape)
         self.f_DarkEnergyStressEnergy(scales, rho, w, byref(c_int(len(scales))))
@@ -760,6 +777,8 @@ class CAMBdata(F2003Class):
         :param z: redshift
         :return:  :math:`\Omega_i(a)`
         """
+        if not np.isscalar(z):
+            z = np.asarray(z, dtype=np.float64)
         dic = self.get_background_densities(1.0 / (1 + z), ["tot", var])
         res = dic[var] / dic["tot"]
         return res[0] if np.isscalar(z) else res
@@ -870,6 +889,12 @@ class CAMBdata(F2003Class):
         The output k values are not regularly spaced, and not interpolated.
 
         For a description of outputs for different var1, var2 see :ref:`transfer-variables`.
+
+        .. note::
+
+           The nonlinear correction is the same default matter-spectrum
+           correction for every requested ``var1``/``var2`` pair; arbitrary
+           cross-spectra are not separately calibrated nonlinear models.
 
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
@@ -1008,7 +1033,7 @@ class CAMBdata(F2003Class):
 
         :param minkh: minimum value of k/h for output grid (very low values < 1e-4 may not be calculated)
         :param maxkh: maximum value of k/h (check consistent with input params.Transfer.kmax)
-        :param npoints: number of points equally spaced in log k
+        :param npoints: number of points equally spaced in log k (at least 3)
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
         :param have_power_spectra: set to True if already computed power spectra
@@ -1020,14 +1045,15 @@ class CAMBdata(F2003Class):
         if not have_power_spectra:
             self.calc_power_spectra(params)
 
-        if not npoints >= 2:
-            raise CAMBError("Need at least two points in get_matter_power_spectrum")
+        # Require three points so extrapolation in the Fortran routine is safe.
+        if npoints < 3:
+            raise CAMBError("Need at least three points in get_matter_power_spectrum")
 
         assert self.Params.WantTransfer
         if self.Params.Transfer.kmax < maxkh * self.Params.h:
-            logging.warning("get_matter_power_spectrum using larger k_max than input parameter Transfer.kmax")
+            logger.warning("get_matter_power_spectrum using larger k_max than input parameter Transfer.kmax")
         if self.Params.NonLinear != model.NonLinear_none and self.Params.Transfer.kmax < 1:
-            logging.warning("get_matter_power_spectrum Transfer.kmax small to get non-linear spectrum")
+            logger.warning("get_matter_power_spectrum Transfer.kmax small to get non-linear spectrum")
 
         nz = self.Params.Transfer.PK_num_redshifts
         PK = np.empty((nz, npoints))
@@ -1064,6 +1090,7 @@ class CAMBdata(F2003Class):
         power spectrum as function of z and k/h (or k). Uses self.Params.Transfer.PK_redshifts as the spline node
         points in z. If fewer than four redshift points are used the interpolator uses a reduced order spline in z
         (so results at intermediate z may be inaccurate), otherwise it uses bicubic.
+
         Usage example:
 
         .. code-block:: python
@@ -1072,6 +1099,8 @@ class CAMBdata(F2003Class):
            print("Power spectrum at z=0.5, k/h=0.1 is %s (Mpc/h)^3 " % (PK.P(0.5, 0.1)))
 
         For a description of outputs for different var1, var2 see :ref:`transfer-variables`.
+        Use :meth:`~camb.model.CAMBparams.set_matter_power` to set the requested redshift and k ranges before
+        calculating results.
 
         :param nonlinear: include non-linear correction from halo model
         :param var1: variable i (index, or name of variable; default delta_tot)
@@ -1117,14 +1146,14 @@ class CAMBdata(F2003Class):
             def check_z(self, z):
                 if not np.allclose(z, self._single_z):
                     raise CAMBError(
-                        "P(z,k) requested at z=%g, but only computed for z=%s. "
-                        "Cannot extrapolate!" % (z, self._single_z)
+                        f"P(z,k) requested at z={z}, but only computed for z={self._single_z}. Cannot extrapolate!"
                     )
 
             def __call__(self, *args):
                 self.check_z(args[0])
-                # NB returns dimensionality as the 2D one: 1 dimension if z single
-                return (lambda x: x[0] if np.isscalar(args[0]) else x)(super().__call__(*(args[1:])))
+                # Preserve the 2D interpolator's dimensionality for array z; return 1D for scalar z.
+                result = super().__call__(*(args[1:]))
+                return result[0] if np.isscalar(args[0]) else result
 
             def P(self, z, kh, **_kwargs):
                 # grid kwarg is ignored
@@ -1153,24 +1182,18 @@ class CAMBdata(F2003Class):
             # extrapolate to ultimate power law
             # TODO: use more physical extrapolation function for linear case
             if not silent and (kh_max < 3 and extrap_kmax > 2 and nonlinear or kh_max < 0.4):
-                logging.warning(
+                logger.warning(
                     "Extrapolating to higher k with matter transfer functions "
                     "only to k=%.3g Mpc^{-1} may be inaccurate.\n " % (kh_max * self.Params.H0 / 100)
                 )
-            if not log_interp:
-                raise CAMBValueError(
-                    f"Cannot use extrap_kmax with log_inter=False (e.g. PK crossing zero for {var1}, {var2}.)"
-                )
-
             # EFTCAMB MOD START: allow extrapolation for zero crossings
             if log_interp:
                 logextrap = np.log(extrap_kmax)
                 log_p_new = np.empty((pk.shape[0], pk.shape[1] + 2))
                 log_p_new[:, :-2] = p_or_log_p
                 delta = logextrap - logkh[-1]
-                # get average slope:
-                num_points = 10
-                dlog = np.mean(np.diff(p_or_log_p[:, -num_points:], axis=1), axis=1) / (logkh[-1] - logkh[-2])
+
+                dlog = (log_p_new[:, -3] - log_p_new[:, -4]) / (logkh[-1] - logkh[-2])
                 log_p_new[:, -1] = log_p_new[:, -3] + dlog * delta
                 log_p_new[:, -2] = log_p_new[:, -3] + dlog * delta * 0.9
                 logkh = np.hstack((logkh, logextrap - delta * 0.1, logextrap))
@@ -1180,10 +1203,13 @@ class CAMBdata(F2003Class):
                 _log_kmax_extrap = np.log(extrap_kmax)
                 _log_kmax = np.log(kmax)
                 _delta_log_k = logkh[-1] - logkh[-2]
-                # Calculate the average slope using the last 10 points
-                num_points = 10
-                _log_Pk_1 = np.log(np.abs(p_or_log_p[:, -num_points:]))
-                _log_slope = np.mean(np.diff(_log_Pk_1, axis=1), axis=1) / _delta_log_k
+                # power law through the last two points (as in the log branch), which must have the same sign:
+                if np.any(p_or_log_p[:, -1] * p_or_log_p[:, -2] <= 0):
+                    raise CAMBValueError(
+                        f"Cannot use extrap_kmax: PK for {var1}, {var2} crosses zero at the largest k computed."
+                    )
+                _log_Pk_1 = np.log(np.abs(p_or_log_p[:, -2:]))
+                _log_slope = (_log_Pk_1[:, -1] - _log_Pk_1[:, -2]) / _delta_log_k
                 _sign = np.sign(p_or_log_p[:, -1])
                 # get the grid:
                 _log_kh_extrap = np.arange(_log_kmax + _delta_log_k, _log_kmax_extrap + _delta_log_k, _delta_log_k)
@@ -1353,7 +1379,7 @@ class CAMBdata(F2003Class):
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for
           CMB :math:`C_\ell` and :math:`\mu K` units for lensing cross.
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
-        :return: dictionary of power spectrum arrays, index as TxT, TxE, PxW1, W1xW2, custom_name_1xT... etc.
+        :return: dictionary of power spectrum arrays, indexed by TxT, TxE, PxW1, W1xW2, custom_name_1xT... etc.
                  Note that P is the lensing deflection, lensing windows Wx give convergence.
         """
 
@@ -1408,7 +1434,7 @@ class CAMBdata(F2003Class):
           (e.g. if you got this instance using :func:`.camb.get_results`),
         :param lmax: maximum :math:`\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
-        :return: dictionary of power spectrum arrays, index as PXP, PxW1, W1xW2, ... etc.
+        :return: dictionary of power spectrum arrays, indexed by PXP, PxW1, W1xW2, ... etc.
         """
 
         try:
@@ -1449,9 +1475,10 @@ class CAMBdata(F2003Class):
         r"""
         Get lensed gradient scalar CMB power spectra in flat sky approximation
         (`arXiv:1101.2234 <https://arxiv.org/abs/1101.2234>`_).
-        Note that lmax used to calculate results may need to be substantially larger than the lmax
-        output from this function (there is no extrapolation as in the main lensing routines).
-        Lensed power spectra must be already calculated.
+        The l ranges and high-L template extrapolation match the main lensing routines, so
+        results are output over the same l range and are similarly insensitive to the input
+        lmax; as there, :attr:`.model.AccuracyParams.LensingBoost` can be used to check
+        numerical convergence. Lensed power spectra must be already calculated.
 
         :param lmax: lmax to output to
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
@@ -1468,9 +1495,9 @@ class CAMBdata(F2003Class):
         res = np.empty((lmax + 1, 8))
         opt = c_int(lmax)
         if clpp is not None:
+            clpp = np.array(clpp, dtype=np.float64)
             if clpp.shape[0] < self.Params.max_l + 1:
                 raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
-            clpp = np.array(clpp, dtype=np.float64)
             GetFlatSkyCgrads = lib_import("lensing", "", "getflatskycgradswithspectrum")
             GetFlatSkyCgrads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
             GetFlatSkyCgrads(byref(self), clpp, byref(opt), res)
@@ -1481,34 +1508,45 @@ class CAMBdata(F2003Class):
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
-    def get_lensed_cls_with_spectrum(self, clpp, lmax=None, CMB_unit=None, raw_cl=False):
+    def get_lensed_cls_with_spectrum(self, clpp, lmax=None, CMB_unit=None, raw_cl=False, lensing_method=None):
         r"""
-        Get lensed CMB power spectra using curved-sky correlation function method, using
+        Get lensed CMB power spectra using a correlation-function lensing method, using
         cpp as the lensing spectrum. Useful for e.g. getting partially-delensed spectra.
 
         :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
         :param lmax: lmax to output to
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
+        :param lensing_method: optional temporary override for :attr:`camb.config.lensing_method`
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
         assert self.Params.DoLensing
         lmax_unlens = self.Params.max_l
+        clpp = np.array(clpp, dtype=np.float64)
         if clpp.shape[0] < lmax_unlens + 1:
             raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
         res = np.zeros((lmax_unlens + 1, 4), dtype=np.float64)
         lmax_lensed = c_int(0)
         lensClsWithSpectrum = lib_import("lensing", "", "lensclswithspectrum")
         lensClsWithSpectrum.argtypes = [POINTER(CAMBdata), numpy_1d, numpy_2d, int_arg]
-        clpp = np.array(clpp, dtype=np.float64)
-        lensClsWithSpectrum(byref(self), clpp, res, byref(lmax_lensed))
+        original_method = None
+        if lensing_method is not None:
+            original_method = config.lensing_method
+            config.lensing_method = lensing_method
+        try:
+            lensClsWithSpectrum(byref(self), clpp, res, byref(lmax_lensed))
+        finally:
+            if original_method is not None:
+                config.lensing_method = original_method
         res = res[: min(lmax_lensed.value, lmax or lmax_lensed.value) + 1, :]
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
-    def get_partially_lensed_cls(self, Alens: float | np.ndarray, lmax=None, CMB_unit=None, raw_cl=False):
+    def get_partially_lensed_cls(
+        self, Alens: float | np.ndarray, lmax=None, CMB_unit=None, raw_cl=False, lensing_method=None
+    ):
         r"""
-        Get lensed CMB power spectra using curved-sky correlation function method, using
+        Get lensed CMB power spectra using a correlation-function lensing method, using
         true lensing spectrum scaled by Alens. Alens can be an array in L for realistic delensing estimates.
         Note that if Params.Alens is also set, the result is scaled by the product of both
 
@@ -1518,14 +1556,18 @@ class CAMBdata(F2003Class):
         :param lmax: lmax to output to
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
+        :param lensing_method: optional temporary override for :attr:`camb.config.lensing_method`
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
         clpp = self.get_lens_potential_cls()[:, 0]
         if np.isscalar(Alens):
             clpp *= Alens
         else:
+            Alens = np.asarray(Alens, dtype=np.float64)
+            if Alens.size > clpp.size:
+                raise CAMBValueError("Alens array longer than the lensing potential spectrum")
             clpp[: Alens.size] *= Alens
-        return self.get_lensed_cls_with_spectrum(clpp, lmax, CMB_unit, raw_cl)
+        return self.get_lensed_cls_with_spectrum(clpp, lmax, CMB_unit, raw_cl, lensing_method=lensing_method)
 
     @overload
     def angular_diameter_distance(self, z: float) -> float: ...
@@ -1617,8 +1659,9 @@ class CAMBdata(F2003Class):
         :return: comoving radial distance (Mpc)
         """
         if not np.isscalar(z):
+            z = np.asarray(z, dtype=np.float64)
             indices = np.argsort(z)
-            redshifts = np.array(z[indices], dtype=np.float64)  # type: ignore
+            redshifts = np.array(z[indices], dtype=np.float64)
             chis = np.empty(redshifts.shape)
             self.f_ComovingRadialDistanceArr(chis, redshifts, byref(c_int(chis.shape[0])), byref(c_double(tol)))
             chis[indices] = chis.copy()
@@ -1639,6 +1682,8 @@ class CAMBdata(F2003Class):
         :param chi: comoving radial distance (in Mpc), scalar or array
         :return: redshift at chi, scalar or array
         """
+        if not np.isscalar(chi):
+            chi = np.asarray(chi, dtype=np.float64)
         return self.redshift_at_conformal_time(self.tau0 - chi)
 
     @overload
@@ -1653,7 +1698,7 @@ class CAMBdata(F2003Class):
         Note that this function requires the transfers or background to have been calculated with no_thermo=False
         (the default).
 
-        :param eta: conformal time from bing bang (in Mpc), scalar or array
+        :param eta: conformal time from the Big Bang (in Mpc), scalar or array
         :return: redshift at eta, scalar or array
         """
 
@@ -1677,7 +1722,7 @@ class CAMBdata(F2003Class):
 
     def luminosity_distance(self, z: NumberOrArray1D):
         """
-        Get luminosity distance from to redshift z.
+        Get luminosity distance to redshift z.
 
         Must have called :meth:`calc_background`, :meth:`calc_background_no_thermo` or calculated transfer functions or
         power spectra.

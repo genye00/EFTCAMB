@@ -1,6 +1,19 @@
+import logging
 from ctypes import POINTER, byref, c_bool, c_double, c_int
 
-from .baseconfig import AllocatableArrayDouble, CAMBError, F2003Class, f_pointer, fortran_class, np, numpy_1d
+from .baseconfig import (
+    AllocatableArrayDouble,
+    CAMBError,
+    CAMBValueError,
+    F2003Class,
+    check_strictly_increasing,
+    f_pointer,
+    fortran_class,
+    np,
+    numpy_1d,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class DarkEnergyModel(F2003Class):
@@ -8,10 +21,13 @@ class DarkEnergyModel(F2003Class):
     Abstract base class for dark energy model implementations.
     """
 
-    _fields_ = [("__is_cosmological_constant", c_bool), ("__num_perturb_equations", c_int)]
+    _fields_ = (("__is_cosmological_constant", c_bool), ("__num_perturb_equations", c_int))
 
     def validate_params(self) -> None:
         pass
+
+    def write_ini(self, state) -> None:
+        raise CAMBValueError(f"write_ini does not support dark energy class {self.__class__.__name__}")
 
 
 class DarkEnergyEqnOfState(DarkEnergyModel):
@@ -25,15 +41,15 @@ class DarkEnergyEqnOfState(DarkEnergyModel):
     _fortran_class_module_ = "DarkEnergyInterface"
     _fortran_class_name_ = "TDarkEnergyEqnOfState"
 
-    _fields_ = [
+    _fields_ = (
         ("w", c_double, "w(0)"),
         ("wa", c_double, "-dw/da(0)"),
         ("cs2", c_double, "fluid rest-frame sound speed squared"),
         ("use_tabulated_w", c_bool, "using an interpolated tabulated w(a) rather than w, wa above"),
         ("__no_perturbations", c_bool, "turn off perturbations (unphysical, so hidden in Python)"),
-    ]
+    )
 
-    _methods_ = [("SetWTable", [numpy_1d, numpy_1d, POINTER(c_int)])]
+    _methods_ = (("SetWTable", [numpy_1d, numpy_1d, POINTER(c_int)]),)
 
     def set_params(self, w=-1.0, wa=0, cs2=1.0, use_tabulated_w=False, wde_a_array=None, wde_w_array=None):
         """
@@ -73,14 +89,20 @@ class DarkEnergyEqnOfState(DarkEnergyModel):
         w = np.ascontiguousarray(w, dtype=np.float64)
 
         if len(a) != len(w):
-            raise ValueError("Dark energy w(a) table non-equal sized arrays")
+            raise CAMBValueError("Dark energy w(a) table non-equal sized arrays")
+        check_strictly_increasing("Dark energy w(a) table a", a, positive=True)
         if not np.isclose(a[-1], 1):
-            raise ValueError("Dark energy w(a) arrays must end at a=1")
-        if np.any(a <= 0):
-            raise ValueError("Dark energy w(a) table cannot be set for a<=0")
+            raise CAMBValueError("Dark energy w(a) arrays must end at a=1")
 
         self.f_SetWTable(a, w, byref(c_int(len(a))))
         return self
+
+    def write_ini(self, state) -> None:
+        if self.use_tabulated_w:
+            raise CAMBValueError("write_ini cannot serialize tabulated dark energy")
+        state.set("dark_energy_model", getattr(self, "_ini_name", self.__class__.__name__))
+        state.write_fields(self, names=("w", "wa"))
+        state.set("cs2_lam", self.cs2)
 
     def __getstate__(self):
         if self.use_tabulated_w:
@@ -94,21 +116,31 @@ class DarkEnergyFluid(DarkEnergyEqnOfState):
     Class implementing the w, wa or splined w(a) parameterization using the constant sound-speed single fluid model
     (as for single-field quintessence).
 
+    The velocity equation is singular as w -> -1, so the fluid velocity perturbation is held fixed where
+    abs(1 + w) <= 5e-7 and switched on smoothly up to abs(1 + w) = 1e-6. Models whose w(a) only comes within
+    ~1e-6 of -1 over part of the evolution can therefore be significantly biased on large scales.
+
     """
 
     _fortran_class_module_ = "DarkEnergyFluid"
     _fortran_class_name_ = "TDarkEnergyFluid"
+    _ini_name = "fluid"
 
     def validate_params(self) -> None:
         super().validate_params()
-        if not self.use_tabulated_w:
-            if self.wa and (self.w < -1 - 1e-6 or 1 + self.w + self.wa < -1e-6):
-                raise CAMBError("fluid dark energy model does not support w crossing -1")
+        if not self.use_tabulated_w and self.wa and (self.w < -1 - 1e-6 or 1 + self.w + self.wa < -1e-6):
+            raise CAMBError("fluid dark energy model does not support w crossing -1")
 
     def set_w_a_table(self, a, w) -> "DarkEnergyEqnOfState":
-        # check w array has elements that do not cross -1
+        # Check that the w array does not cross -1.
         if np.sign(1 + np.max(w)) - np.sign(1 + np.min(w)) == 2:
             raise CAMBError("fluid dark energy model does not support w crossing -1")
+        one_plus_w = np.abs(1 + np.asarray(w))
+        if np.min(one_plus_w) < 1e-6 < np.max(one_plus_w):
+            logger.warning(
+                "fluid dark energy: abs(1 + w) goes below 1e-6, where the fluid velocity is frozen; "
+                "results are biased on large scales"
+            )
         return super().set_w_a_table(a, w)
 
 
@@ -127,6 +159,7 @@ class DarkEnergyPPF(DarkEnergyEqnOfState):
     # cannot declare c_Gamma_ppf directly here as have not defined all fields in DarkEnergyEqnOfState (TCubicSpline)
     _fortran_class_module_ = "DarkEnergyPPF"
     _fortran_class_name_ = "TDarkEnergyPPF"
+    _ini_name = "ppf"
 
 
 @fortran_class
@@ -137,12 +170,12 @@ class AxionEffectiveFluid(DarkEnergyModel):
     Not well tested, but should serve to demonstrate how to make your own custom classes.
     """
 
-    _fields_ = [
+    _fields_ = (
         ("w_n", c_double, "effective equation of state parameter"),
         ("fde_zc", c_double, "energy density fraction at z=zc"),
         ("zc", c_double, "decay transition redshift (not same as peak of energy density fraction)"),
         ("theta_i", c_double, "initial condition field value"),
-    ]
+    )
 
     _fortran_class_name_ = "TAxionEffectiveFluid"
     _fortran_class_module_ = "DarkEnergyFluid"
@@ -153,6 +186,19 @@ class AxionEffectiveFluid(DarkEnergyModel):
         self.zc = zc
         if theta_i is not None:
             self.theta_i = theta_i
+
+    def write_ini(self, state) -> None:
+        state.set("dark_energy_model", "AxionEffectiveFluid")
+        state.write_fields(
+            self,
+            names=("w_n", "fde_zc", "zc", "theta_i"),
+            rename={
+                "w_n": "AxionEffectiveFluid_w_n",
+                "fde_zc": "AxionEffectiveFluid_fde_zc",
+                "zc": "AxionEffectiveFluid_zc",
+                "theta_i": "AxionEffectiveFluid_theta_i",
+            },
+        )
 
 
 # base class for scalar field quintessence models
@@ -167,7 +213,7 @@ class Quintessence(DarkEnergyModel):
 
     """
 
-    _fields_ = [
+    _fields_ = (
         ("DebugLevel", c_int),
         ("astart", c_double),
         ("integrate_tol", c_double),
@@ -183,8 +229,11 @@ class Quintessence(DarkEnergyModel):
         ("__ddphi_a", AllocatableArrayDouble),
         ("__ddphidot_a", AllocatableArrayDouble),
         ("__state", f_pointer),
-    ]
+    )
     _fortran_class_module_ = "Quintessence"
+
+    def write_ini(self, state) -> None:
+        raise CAMBValueError(f"write_ini does not support dark energy class {self.__class__.__name__}")
 
     def __getstate__(self):
         raise TypeError("Cannot save class with splines")
@@ -199,7 +248,7 @@ class EarlyQuintessence(Quintessence):
 
     """
 
-    _fields_ = [
+    _fields_ = (
         ("n", c_double, "power index for potential"),
         ("f", c_double, r"f/Mpl (sqrt(8\piG)f); only used for initial search value when use_zc is True"),
         (
@@ -220,7 +269,7 @@ class EarlyQuintessence(Quintessence):
             "after initialized, the calculated background early dark energy fractions at sampled_a",
         ),
         ("__ddfde", AllocatableArrayDouble),
-    ]
+    )
     _fortran_class_name_ = "TEarlyQuintessence"
 
     def set_params(self, n, f=0.05, m=5e-54, theta_i=0.0, use_zc=True, zc=None, fde_zc=None):

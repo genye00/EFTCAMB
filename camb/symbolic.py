@@ -108,8 +108,8 @@ def LinearPerturbation(name, species=None, camb_var=None, camb_sub=None, frame_d
     :param species: tag for the species if relevant (not used)
     :param camb_var: relevant CAMB fortran variable
     :param camb_sub:  if not equal to camb_var, and string giving the expression in CAMB variables
-    :param frame_dependence: the change in the perturbation when the frame 4-velocity u change
-             from u to u + delta_frame. Should be a numpy expression involving delta_frame.
+    :param frame_dependence: the change in the perturbation when the frame 4-velocity u changes
+             from u to u + delta_frame. Should be a NumPy expression involving delta_frame.
     :param description: string describing variable
     :return: sympy Function instance (function of t), with attributes set to the arguments above.
     """
@@ -412,7 +412,7 @@ def make_frame_invariant(expr, frame="CDM"):
 
     if isinstance(frame, str):
         if frame not in frame_names:
-            raise ValueError("Unknown frame names: %s" % frame)
+            raise ValueError(f"Unknown frame names: {frame}")
         frame = frame_names[frame]
     if isinstance(expr, Eq):
         return simplify(Eq(make_frame_invariant(expr.lhs, frame), make_frame_invariant(expr.rhs, frame)))
@@ -425,7 +425,7 @@ def make_frame_invariant(expr, frame="CDM"):
     delta_u = solve(frame_change(frame, total=True), delta_frame)
     if delta_frame in delta_u.atoms(Function):
         raise ValueError(
-            "Cannot solve for change of frame. Currently only supports algebraic frame changes: %s" % delta_u
+            f"Cannot solve for change of frame. Currently only supports algebraic frame changes: {delta_u}"
         )
     return frame_change(expr, delta_u=delta_u, total=True)
 
@@ -478,7 +478,7 @@ def newtonian_gauge(x):
 # Things for relating to cdm frame or traditional synchronous gauge variables
 
 # In the "cdm frame" we just fix to zero acceleration, comoving with CDM
-# the covariant hdot and eta variables differ from Ma & Bertshinger by factors (the latter have _s after the name)
+# The covariant hdot and eta variables differ from Ma & Bertschinger by factors (the latter have _s after the name).
 
 cdm_subs = [Eq(diff(A, t), 0), Eq(A, 0), Eq(diff(v_c, t), 0), Eq(v_c, 0)]
 
@@ -802,7 +802,7 @@ def camb_fortran(expr, name="camb_function", frame="CDM", expand=False):
     res = cdm_gauge(subs(background_eqs + total_eqs, expr).subs(camb_diff_subs))
 
     if "Derivative" in str(res):
-        raise Exception(
+        raise ValueError(
             "Unknown derivatives, generally can only handle up to second.\nRemaining derivatives: " + str(res)
         )
 
@@ -816,7 +816,7 @@ def camb_fortran(expr, name="camb_function", frame="CDM", expand=False):
                     define_variable(x)
                 camb_sub = getattr(var, "camb_sub", None)
                 if not camb_sub:
-                    raise Exception("must have camb_sub if camb_var has more than one variable")
+                    raise ValueError("must have camb_sub if camb_var has more than one variable")
             else:
                 camb_var = define_variable(camb_var)
                 camb_sub = getattr(var, "camb_sub", None) or camb_var
@@ -862,9 +862,16 @@ def get_default_compiler():
     global _default_compiler, _default_flags
     if _default_compiler:
         return _default_compiler
-    from .baseconfig import gfortran
+    from .baseconfig import compiler as loaded_compiler
 
-    if gfortran:
+    if loaded_compiler == "flang":
+        from ._compilers import find_flang_command
+
+        # camblib.so was built with flang; use the same compiler at runtime so
+        # the JIT-compiled code links against a matching Fortran ABI/runtime.
+        _default_compiler = find_flang_command() or "flang"
+        _default_flags = "-shared -fPIC -O1"
+    elif loaded_compiler == "gfortran":
         _default_compiler = "gfortran"
         _default_flags = "-shared -fPIC -O1 -fmax-errors=4"
     else:
@@ -899,7 +906,7 @@ def compile_source_function_code(code_body, file_path="", compiler=None, fflags=
     if cache and code_body in _func_cache:
         return _func_cache[code_body].source_func_
 
-    global _source_file_count
+    global _source_file_count, _first_compile
 
     template = """
     REAL*8 function source_func(sources, tau, a, adotoa, grho, gpres,w_lam, cs2_lam,  &
@@ -930,68 +937,55 @@ def compile_source_function_code(code_body, file_path="", compiler=None, fflags=
 
     import subprocess
     import tempfile
+    from contextlib import nullcontext
 
-    from ._compilers import check_gfortran, compiler_environ, is_32_bit, is_windows
+    from ._compilers import check_gfortran, compiler_environ, is_windows
 
     compiler = compiler or get_default_compiler()
     fflags = fflags or _default_flags
 
-    if is_32_bit:
-        fflags = "-m32 " + fflags
     if is_windows:
         fflags += " -static"
         if _first_compile:
             check_gfortran(msg=True)
-    workdir = file_path or tempfile.gettempdir()
-    if not os.access(workdir, os.F_OK):
-        os.mkdir(workdir)
-
-    oldwork = os.getcwd()
-    source_file = None
-    try:
-        os.chdir(workdir)
+            _first_compile = False
+    # Keep explicit output directories; otherwise use a private temporary directory.
+    with (
+        nullcontext(os.path.abspath(file_path))
+        if file_path
+        else tempfile.TemporaryDirectory(prefix="camb_source_", ignore_cleanup_errors=True)
+    ) as workdir:
+        os.makedirs(workdir, exist_ok=True)
         _source_file_count += 1
         while True:
-            name_tag = "camb_source%s" % _source_file_count
-            dll_name = name_tag + ".dll"
+            name_tag = f"camb_source{_source_file_count}"
+            dll_name = os.path.join(workdir, name_tag + ".dll")
             if not os.path.exists(dll_name):
                 break
             try:
                 os.remove(dll_name)
-            except Exception:
+            except OSError:
                 _source_file_count += 1
 
-        source_file = name_tag + ".f90"
+        source_file = os.path.join(workdir, name_tag + ".f90")
         with open(source_file, "w") as f:
             f.write(template % code_body)
 
-        command = " ".join([compiler, fflags or "", source_file, "-o", dll_name])
+        command = " ".join([compiler, fflags or "", f'"{source_file}"', "-o", f'"{dll_name}"'])
         try:
             subprocess.check_output(command, stderr=subprocess.STDOUT, shell=True, cwd=workdir, env=compiler_environ)
         except subprocess.CalledProcessError as E:
             print(command)
             print("Error compiling generated code:")
             print(E.output)
-            print("Source is:\n %s" % code_body)
+            print(f"Source is:\n {code_body}")
             raise
-    finally:
-        if not file_path and source_file:
-            os.remove(source_file)
-        os.chdir(oldwork)
 
-    # Had weird crashes when LoadLibrary path was relative to current dir
-    dll_name = os.path.join(workdir, dll_name)
-    func_lib = ctypes.LibraryLoader(ctypes.CDLL).LoadLibrary(dll_name)
+        # Had weird crashes when LoadLibrary path was relative to current dir, so dll_name is absolute
+        func_lib = ctypes.LibraryLoader(ctypes.CDLL).LoadLibrary(dll_name)
 
     if cache:
         _func_cache[code_body] = func_lib
-
-    if not file_path:
-        # won't work on Windows while DLL in use
-        try:
-            os.remove(dll_name)
-        except Exception:
-            pass
 
     return func_lib.source_func_
 

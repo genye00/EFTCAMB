@@ -3,18 +3,51 @@ import logging
 import numbers
 import os
 from ctypes import POINTER, byref, c_bool, c_double
-from inspect import getfullargspec
+from inspect import Parameter, signature
 
-from . import constants, model
+from . import constants, model, recombination
 from ._config import config
 from .baseconfig import CAMBError as CAMBError
-from .baseconfig import CAMBUnknownArgumentError, CAMBValueError, camblib, np
+from .baseconfig import CAMBUnknownArgumentError, CAMBValueError, camblib, filepath_to_fortran, np
+from .eftcamb import is_eftcamb_parameter
 from .model import CAMBparams
 from .results import CAMBdata
 from .results import ClTransferData as ClTransferData
 from .results import MatterTransferData as MatterTransferData
 
+logger = logging.getLogger(__name__)
+
 _debug_params = False
+_setter_spec_cache: dict[object, dict[str, Parameter]] = {}
+
+
+def _get_setter_spec(setter) -> dict[str, Parameter]:
+    func = getattr(setter, "__func__", setter)
+    try:
+        return _setter_spec_cache[func]
+    except KeyError:
+        spec = {
+            name: parameter
+            for name, parameter in signature(func).parameters.items()
+            if parameter.kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+            and name not in {"self", "cls"}
+        }
+        _setter_spec_cache[func] = spec
+        return spec
+
+
+# EFTCAMB MOD START: names (model_name()) of the EFTCAMB models that compute the higher order derivatives of the EFT
+# functions used by the positivity bounds and Minkowski limit checks
+_EFT_HIGHER_DERIVATIVES_MODELS = (
+    "Standard Pure EFT",
+    "RPH",
+    "OL gamma",
+    "Shift Symmetric alpha B",
+    "Designer full3p1",
+    "K-mouflage",
+    "Scaling Cubic Galileon",
+)
+# EFTCAMB MOD END
 
 
 def set_feedback_level(level=1):
@@ -26,11 +59,15 @@ def set_feedback_level(level=1):
     config.FeedbackLevel = level
 
 
+# EFTCAMB MOD START: getter for the feedback level
 def get_feedback_level():
     """
     Get the feedback level for internal CAMB calls
     """
     return config.FeedbackLevel
+
+
+# EFTCAMB MOD END.
 
 
 def get_results(params):
@@ -47,6 +84,22 @@ def get_results(params):
         print(params)
     res.calc_power_spectra(params)
     return res
+
+
+def get_bispectrum(params, bispectrum_params=None, output_root=""):
+    """
+    Calculate local primordial and/or CMB lensing bispectrum outputs.
+
+    :param params: :class:`.model.CAMBparams` instance
+    :param bispectrum_params: optional :class:`.bispectrum.BispectrumParams` instance or dict
+    :param output_root: filename prefix for requested large file outputs
+    :return: :class:`.bispectrum.BispectrumResult`
+    """
+    if isinstance(params, dict):
+        params = set_params(**params)
+    from .bispectrum import get_bispectrum as _get_bispectrum
+
+    return _get_bispectrum(params, bispectrum_params, output_root=output_root, _debug_params=_debug_params)
 
 
 def get_transfer_functions(params, only_time_sources=False):
@@ -139,6 +192,7 @@ def set_params(cp=None, verbose=False, **params):
 
     * :meth:`.model.CAMBparams.set_accuracy`
     * :meth:`.model.CAMBparams.set_classes`
+    * :meth:`.recombination.RecombinationModel.set_params` (or equivalent if a different recombination class used)
     * :meth:`.dark_energy.DarkEnergyEqnOfState.set_params` (or equivalent if a different dark energy model class used)
     * :meth:`.reionization.TanhReionization.set_extra_params` (or equivalent if a different reionization class used)
     * :meth:`.model.CAMBparams.set_cosmology`
@@ -157,6 +211,9 @@ def set_params(cp=None, verbose=False, **params):
     if "ALens" in params:
         raise ValueError("Use Alens not ALens")
 
+    # EFTCAMB MOD START: whether the input parameters are updated
+    cp_given = cp is not None
+    # EFTCAMB MOD END
     if cp is None:
         cp = model.CAMBparams()
     else:
@@ -165,24 +222,49 @@ def set_params(cp=None, verbose=False, **params):
     used_params = set()
 
     def do_set(setter):
-        kwargs = {kk: params[kk] for kk in getfullargspec(setter).args[1:] if kk in params}
+        kwargs = {kk: params[kk] for kk in _get_setter_spec(setter) if kk in params}
         used_params.update(kwargs)
         if kwargs:
             if verbose:
-                logging.warning(f"Calling {setter.__name__}(**{kwargs})")
+                logger.warning(f"Calling {setter.__name__}(**{kwargs})")
             setter(**kwargs)
 
     # EFTCAMB MOD START
+    # EFTCAMB model of the input parameters, kept (and updated with the EFTCAMB keys given here) when cp is reused
+    if cp_given and cp.EFTCAMB is not None and cp.EFTCAMB.EFTflag != 0:
+        existing_eft_params = cp.EFTCAMB.current_parameters()
+    else:
+        existing_eft_params = {}
+
+    if existing_eft_params and params.get("EFTflag", None) == 0:
+        # EFTCAMB switched off: before set_classes, which refuses other dark energy models while EFTCAMB is on
+        cp.EFTCAMB.initialize_parameters(cp, {"EFTflag": 0}, print_header=False)
+
     # dedicated setter for the initialization of EFTCAMB
     def EFT_do_set(setter):
+        if cp_given:
+            # re-initialize only when EFTCAMB keys are given, or when set_classes(dark_energy_model="EFTCAMB") reset
+            # the EFTCAMB object, starting from the existing EFTCAMB parameters
+            if (
+                "EFTflag" not in params
+                and not any(key in existing_eft_params for key in params)
+                and not (existing_eft_params and cp.EFTCAMB.EFTflag == 0)
+            ):
+                return
+            eft_params = {**existing_eft_params, **params}
+        else:
+            eft_params = params
         if verbose:
-            logging.warning("Calling %s(**%s)" % (setter.__name__, params))
+            logger.warning(f"Calling {setter.__name__}(cp, **{eft_params})")
         # get feedback flag:
         _feedback_level = params.get("feedback_level", 0)
         # call setter:
-        setter(cp, params, print_header=_feedback_level > 0)
+        setter(cp, eft_params, print_header=_feedback_level > 0)
         # update parameters that are actually used:
-        used_params.update(cp.EFTCAMB.read_parameters())
+        used_params.update(cp.EFTCAMB.read_parameters(raw=True))
+        if cp.EFTCAMB.EFTflag == 0 and "EFTflag" in params:
+            # EFTCAMB switched off explicitly: accept and ignore the EFTCAMB parameters, as the ini reader does
+            used_params.update(key for key in params if is_eftcamb_parameter(key))
 
     # EFTCAMB MOD END
 
@@ -190,6 +272,7 @@ def set_params(cp=None, verbose=False, **params):
     # set_classes allows redefinition of the classes used, so must be called before setting class parameters
     do_set(cp.set_accuracy)
     do_set(cp.set_classes)
+    do_set(cp.Recomb.set_params)
     do_set(cp.DarkEnergy.set_params)
     do_set(cp.Reion.set_extra_params)
     # EFTCAMB MOD START: read in parameters
@@ -206,7 +289,7 @@ def set_params(cp=None, verbose=False, **params):
 
     if unused_params := set(params) - used_params:
         if "share_delta_neff" in unused_params:
-            logging.warning(
+            logger.warning(
                 "share_delta_neff is deprecated in python interface, "
                 "use delta_neff is only for backward compatibility with .ini files"
             )
@@ -216,6 +299,8 @@ def set_params(cp=None, verbose=False, **params):
             if "." in k:
                 parts = k.split(".")
                 for p in parts[:-1]:
+                    if not hasattr(obj, p):
+                        raise CAMBUnknownArgumentError(f"Unrecognized parameter: {k}")
                     obj = getattr(obj, p)
                 par = parts[-1]
             else:
@@ -223,27 +308,22 @@ def set_params(cp=None, verbose=False, **params):
             if hasattr(obj, par):
                 setattr(obj, par, params[k])
             else:
-                raise CAMBUnknownArgumentError("Unrecognized parameter: %s" % k)
+                raise CAMBUnknownArgumentError(f"Unrecognized parameter: {k}")
 
     # EFTCAMB MOD START
-    # Note : positivity bounds are implemented only for some specific cases this check avoid that they are used improperly
-    if cp.EFTCAMB.EFTflag != 0:
-        EFTpars = cp.EFTCAMB.read_parameters()
-        if EFTpars["EFT_positivity_bounds"]:
-            if cp.EFTCAMB.model_name() not in [
-                "OL gamma",
-                "Standard Pure EFT",
-                "K-mouflage",
-                "Scaling Cubic Galileon",
-                "RPHalphaDE",
-            ]:
-                raise CAMBValueError(
-                    "Higher order derivatives of the EFTfunctions not implemented. Positivity Bounds cannot be calculated properly for %s"
-                    % cp.EFTCAMB.model_name()
-                )
-            if cp.EFTCAMB.model_name() in ["Standard Pure EFT"]:
-                if any([EFTpars["PureEFTmodelGamma4"], EFTpars["PureEFTmodelGamma5"], EFTpars["PureEFTmodelGamma6"]]):
-                    print("Warning: positivity bounds are implemented up to Gamma3.")
+    # Note : positivity bounds and the Minkowski limit need the higher order derivatives of the EFT functions, which
+    # only some models compute: this check avoids that they are used improperly
+    if cp.EFTCAMB.EFTflag != 0 and (cp.EFTCAMB.EFT_positivity_bounds or cp.EFTCAMB.EFT_minkowski_limit):
+        _model_name = cp.EFTCAMB.model_name()
+        if _model_name not in _EFT_HIGHER_DERIVATIVES_MODELS:
+            raise CAMBValueError(
+                "Higher order derivatives of the EFT functions not implemented. Positivity bounds and the Minkowski "
+                f"limit cannot be calculated properly for {_model_name}"
+            )
+        if _model_name == "Standard Pure EFT":
+            EFTpars = cp.EFTCAMB.read_parameters()
+            if any(EFTpars.get(f"PureEFTmodelGamma{i}", 0) for i in (4, 5, 6)):
+                print("Warning: positivity bounds are implemented up to Gamma3.")
 
     # EFTCAMB MOD END
 
@@ -264,13 +344,13 @@ def get_valid_numerical_params(transfer_only=False, **class_names):
     params = set()
 
     def extract_params(set_func):
-        pars = getfullargspec(set_func)
-        for arg in pars.args[1 : len(pars.args) - len(pars.defaults or [])]:
-            params.add(arg)
-        if pars.defaults:
-            for arg, v in zip(pars.args[len(pars.args) - len(pars.defaults) :], pars.defaults):
-                if (isinstance(v, numbers.Number) and not isinstance(v, bool) or v is None) and "version" not in arg:
-                    params.add(arg)
+        pars = _get_setter_spec(set_func)
+        for arg, parameter in pars.items():
+            v = parameter.default
+            if (
+                v is Parameter.empty or isinstance(v, numbers.Number) and not isinstance(v, bool) or v is None
+            ) and "version" not in arg:
+                params.add(arg)
 
     extract_params(cp.DarkEnergy.set_params)
     extract_params(cp.Reion.set_extra_params)
@@ -308,7 +388,7 @@ def set_params_cosmomc(
     inpars=None,
 ):
     """
-    get CAMBParams for dictionary of cosmomc-named parameters assuming Planck 2018 defaults
+    Get CAMBparams for a dictionary of CosmoMC-named parameters, assuming Planck 2018 defaults.
 
     :param p: dictionary of cosmomc parameters (e.g. from getdist.types.BestFit's getParamDict() function)
     :param num_massive_neutrinos: usually 1 if fixed mnu=0.06 eV, three if mnu varying
@@ -316,7 +396,9 @@ def set_params_cosmomc(
     :param halofit_version: name of the specific Halofit model to use for non-linear modelling
     :param dark_energy_model: ppf or fluid dark energy model
     :param lmax: lmax for accuracy settings
-    :param lens_potential_accuracy: lensing accuracy parameter
+    :param lens_potential_accuracy: lensing accuracy parameter; defaults to the historical CosmoMC value of 1.
+                                    Set to None for the automatic high-accuracy default from
+                                    :meth:`.model.CAMBparams.set_for_lmax`
     :param inpars: optional input CAMBParams to set
     :return:
     """
@@ -324,6 +406,7 @@ def set_params_cosmomc(
     if p.get("alpha1", 0) or p.get("Aphiphi", 1) != 1:
         raise ValueError("Parameter not currently supported by set_params_cosmomc")
 
+    pars.Recomb.set_params(recfast_approx_model=recombination.recfast_planck)
     pars.set_dark_energy(w=p.get("w", -1), wa=p.get("wa", 0), dark_energy_model=dark_energy_model)
     pars.Reion.set_extra_params(deltazrei=p.get("deltazrei", None))
     pars.set_cosmology(
@@ -356,17 +439,22 @@ def validate_ini_file(filename):
 
     try:
         err = ""
-        command = '"{}" "{}" "{}" --validate'.format(
+        command = [
             sys.executable,
             os.path.join(os.path.dirname(__file__), "_command_line.py"),
             filename,
-        )
-        subprocess.check_output(command, stderr=subprocess.STDOUT, shell=True)
-    except subprocess.CalledProcessError as E:
-        err = E.output.decode().replace("ERROR STOP", "").strip()
+            "--validate",
+        ]
+        subprocess.run(command, capture_output=True, text=True, check=True)
+    except subprocess.CalledProcessError as error:
+        err = "\n".join(filter(None, [error.stdout, error.stderr])).replace("ERROR STOP", "").strip()
     if err:
-        raise CAMBValueError(err + " (%s)" % filename)
+        raise CAMBValueError(err + f" ({filename})")
     return True
+
+
+def write_ini(params: CAMBparams, ini_filename, validate=True):
+    return params.write_ini(ini_filename, validate=validate)
 
 
 def run_ini(ini_filename, no_validate=False):
@@ -379,14 +467,14 @@ def run_ini(ini_filename, no_validate=False):
     :param no_validate: do not pre-validate the ini file (faster, but may crash kernel if error)
     """
     if not os.path.exists(ini_filename):
-        raise CAMBValueError("File not found: %s" % ini_filename)
+        raise CAMBValueError(f"File not found: {ini_filename}")
     if not no_validate:
         validate_ini_file(ini_filename)
     run_inifile = camblib.__camb_MOD_camb_runinifile
     run_inifile.argtypes = [ctypes.c_char_p, POINTER(ctypes.c_long)]
     run_inifile.restype = c_bool
-    s = ctypes.create_string_buffer(ini_filename.encode("latin-1"))
-    if not run_inifile(s, ctypes.c_long(len(ini_filename))):
+    s, path_len = filepath_to_fortran(ini_filename)
+    if not run_inifile(s, path_len):
         config.check_global_error("run_ini")
 
 
@@ -406,14 +494,16 @@ def read_ini(ini_filename, no_validate=False):
         except ImportError:
             raise ImportError("install 'requests' package, required for reading ini files from URLs")
 
-        data = requests.get(ini_filename)
-        ini_filename = tempfile.NamedTemporaryFile(suffix=".ini", delete=False).name
+        data = requests.get(ini_filename, timeout=60)
+        data.raise_for_status()
+        with tempfile.NamedTemporaryFile(suffix=".ini", delete=False) as f:
+            ini_filename = f.name
         with open(ini_filename, "wb") as file:
             file.write(data.content)
     else:
         data = None
     if not os.path.exists(ini_filename):
-        raise CAMBValueError("File not found: %s" % ini_filename)
+        raise CAMBValueError(f"File not found: {ini_filename}")
     try:
         if not no_validate:
             validate_ini_file(ini_filename)
@@ -421,11 +511,12 @@ def read_ini(ini_filename, no_validate=False):
         read_inifile = camblib.__camb_MOD_camb_readparamfile
         read_inifile.argtypes = [POINTER(CAMBparams), ctypes.c_char_p, POINTER(ctypes.c_long)]
         read_inifile.restype = ctypes.c_bool
-        s = ctypes.create_string_buffer(ini_filename.encode("latin-1"))
-        if not read_inifile(cp, s, ctypes.c_long(len(ini_filename))):
+        s, path_len = filepath_to_fortran(ini_filename)
+        if not read_inifile(cp, s, path_len):
             config.check_global_error("read_ini")
     finally:
-        if data:
+        # note a requests.Response is falsy for error status codes, so test against None
+        if data is not None:
             os.unlink(ini_filename)
     return cp
 
@@ -459,17 +550,24 @@ def get_matter_power_interpolator(
 
     For a description of outputs for different var1, var2 see :ref:`transfer-variables`.
 
-    This function re-calculates results from scratch with the given parameters.
+    .. note::
+
+       For arbitrary ``var1``/``var2``, the nonlinear option applies the same
+       default matter-spectrum correction to the requested linear spectrum;
+       it does not provide a separately calibrated nonlinear model for each
+       pair of transfer variables.
+
+    This function recalculates results from scratch with the given parameters.
     If you already have a :class:`~.results.CAMBdata` result object, you should instead
     use :meth:`~.results.CAMBdata.get_matter_power_interpolator`
-    (call :meth:`.model.CAMBparams.set_matter_power` as need to set up the required ranges for the matter power
+    (call :meth:`.model.CAMBparams.set_matter_power` as needed to set up the required ranges for the matter power
     before calling get_results).
 
     :param params: :class:`.model.CAMBparams` instance
     :param zmin: minimum z (use 0 or smaller than you want for good interpolation)
     :param zmax: maximum z (use larger than you want for good interpolation)
-    :param nz_step: number of steps to sample in z (default max allowed is 100)
-    :param zs: instead of zmin,zmax, nz_step, can specific explicit array of z values to spline from
+    :param nz_step: number of log steps to sample in z (default 100; max allowed 226)
+    :param zs: instead of zmin, zmax, and nz_step, can specify an explicit array of z values to spline from
     :param kmax: maximum k
     :param nonlinear: include non-linear correction from halo model
     :param var1: variable i (index, or name of variable; default delta_tot)

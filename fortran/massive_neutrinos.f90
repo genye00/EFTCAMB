@@ -3,305 +3,287 @@
     implicit none
     private
 
-    real(dl), parameter  :: fermi_dirac_const  = 7._dl/120*const_pi**4 ! 5.68219698_dl
-    !fermi_dirac_const = int q^3 F(q) dq = 7/120*pi^4
-    real(dl), parameter  :: const2 = 5._dl/7._dl/const_pi**2   !0.072372274_dl
+    real(dl), parameter :: fermi_dirac_const = 7._dl/120*const_pi**4 ! 5.68219698_dl
+    ! fermi_dirac_const = int q^3 F(q) dq = 7/120*pi^4
+    real(dl), parameter :: const2 = 5._dl/7._dl/const_pi**2 ! 0.072372274_dl
 
-    !Steps for spline interpolation (use series outside this range)
-    integer, parameter  :: nrhopn=1400
+    ! Smallest/largest a*m_nu values using the rho/P direct fits rather than series expansions.
+    real(dl), parameter :: nu_rhop_am_min = 0.42_dl
+    real(dl), parameter :: nu_rhop_am_max = 70._dl
+
+    ! Cut values used by the D = rho - 3P fit in ThermalNuBackground_drho.
     real(dl), parameter :: am_min = 0.3_dl
-    !smallest a*m_nu to integrate distribution function rather than using series
     real(dl), parameter :: am_max = 70._dl
-    !max a*m_nu to integrate
 
-    !Actual range for using series (to avoid inaccurate ends of spline)
-    real(dl), parameter :: am_minp=am_min + am_max/(nrhopn-1)*1.01_dl
-    real(dl), parameter :: am_maxp=am_max*0.9_dl
+    ! Direct smooth fit for thermal neutrino rho/P over nu_rhop_am_min < am < nu_rhop_am_max.
+    ! z maps [nu_rhop_am_min,nu_rhop_am_max] to [-1,1].
+    real(dl), parameter :: nu_rhop_fit_c = sqrt(nu_rhop_am_min*nu_rhop_am_max)
+    real(dl), parameter :: nu_rhop_fit_inv_zmax = &
+        (nu_rhop_am_max + nu_rhop_fit_c)/(nu_rhop_am_max - nu_rhop_fit_c)
 
-    Type TNuPerturbations
-        !Sample for massive neutrino momentum
-        !Default settings appear to be OK for P_k accuate at 1e-3 level
-        integer nqmax !actual number of q modes evolves
-        real(dl), allocatable ::  nu_q(:), nu_int_kernel(:)
+    ! D-fit mapping over am_min < am < am_max.
+    real(dl), parameter :: nu_fit_c = sqrt(am_min*am_max)
+    real(dl), parameter :: nu_fit_inv_zmax = (am_max + nu_fit_c)/(am_max - nu_fit_c)
+
+    ! Large-am scaling coefficients:
+    ! rho ~ nu_fit_rho_scale * am
+    ! P   ~ (1/nu_fit_p_denom_scale) / am
+    real(dl), parameter :: nu_fit_rho_scale = 3._dl*zeta3/(2._dl*fermi_dirac_const)
+    real(dl), parameter :: nu_fit_p_denom_scale = fermi_dirac_const/((900._dl/120._dl)*zeta5)
+
+    ! Power coefficients in z, increasing order. rho is fitted for absolute error;
+    ! P is fitted for relative error. The rho/P cut points are separate from
+    ! the D-fit cut points so drho keeps the original fit below.
+    ! Max relative errors over 1e-4 <= am <= 1e4 are about 2.4e-5 in rho
+    ! and 4.7e-5 in P against direct quadrature.
+    real(dl), parameter :: nu_fit_rho_c(0:5) = [ &
+        7.499710425926954249e-01_dl, 1.188066888581748443e-01_dl, &
+        1.545077526625578401e-01_dl, -8.378996019212282820e-02_dl, &
+        2.123075360029347963e-02_dl, -2.544964203886362908e-03_dl]
+
+    real(dl), parameter :: nu_fit_p_c(0:6) = [ &
+        9.283417043601330798e-01_dl, 3.156134695375645838e-01_dl, &
+        -2.435843189264263742e-01_dl, -2.509793530357270000e-02_dl, &
+        4.067958090718486880e-02_dl, 2.378742143669706002e-03_dl, &
+        -1.965863329520473827e-03_dl]
+
+    ! Low-am polynomial replacing the small-am logarithmic expansion in rho/P.
+    ! rho = 1 + const2*am**2 + am**4*(c0 + c1*am**2)
+    ! P = (1 - const2*am**2)/3 + am**4*(c0 + c1*am**2)
+    ! Coefficients are chosen to match the mid fit at nu_rhop_am_min.
+    real(dl), parameter :: nu_low_rho_c(0:1) = [ &
+        -1.872929199948838302e-02_dl, 1.831728681837861694e-02_dl]
+    real(dl), parameter :: nu_low_p_c(0:1) = [ &
+        1.667044572156534468e-02_dl, -2.277471498716537868e-02_dl]
+
+    ! ~1e-4 fit for D = rho - 3P over am_min < am < am_max.
+    ! D(am) = am**2/(1 + 2*am) * poly(D_c,z)
+    real(dl), parameter :: nu_fit_D_c(0:5) = [ &
+        5.800497880734221123e-01_dl, 1.801974470841860576e-01_dl, &
+        -1.602709049602861757e-01_dl, 3.167230341650149189e-02_dl, &
+        1.056591590995091534e-02_dl, -3.877662402660121861e-03_dl]
+
+    type TNuPerturbations
+        ! Sample for massive neutrino momentum
+        ! Default settings appear to be OK for P_k accuate at 1e-3 level
+        integer nqmax ! actual number of q modes evolves
+        real(dl), allocatable :: nu_q(:), nu_int_kernel(:)
     contains
-    procedure :: init => TNuPerturbations_init
+    procedure :: Init => TNuPerturbations_init
     end type TNuPerturbations
 
-    Type TThermalNuBackground
-        !Quantities for the neutrino background momentum distribution assuming thermal
-        real(dl) dam !step in a*m
-        ! EFTCAMB MOD START: add massive neutrinos
-        real(dl) dlnam
-        real(dl), dimension(:), allocatable ::  r1,p1,dr1,dp1,ddr1,ddp1,dddp1,ddddp1
-        ! EFTCAMB MOD END
+    type TThermalNuBackground
+        ! Thermal massive-neutrino background. rho/P are direct fit evaluations;
+        ! target_rho is only temporary state for the mass-inversion root solve.
         real(dl), private :: target_rho
     contains
-    procedure :: init   => ThermalNuBackground_init
-    procedure :: rho_P  => ThermalNuBackground_rho_P
-    procedure :: rho    => ThermalNuBackground_rho
-    procedure :: drho   => ThermalNuBackground_drho
+    procedure :: rho_P => ThermalNuBackground_rho_P
+    procedure :: rho => ThermalNuBackground_rho
+    procedure :: drho => ThermalNuBackground_drho
     ! EFTCAMB MOD START:
-    procedure :: pidot       => ThermalNuBackground_pidot
-    procedure :: pidotdot    => ThermalNuBackground_pidotdot
+    procedure :: pidot => ThermalNuBackground_pidot
+    procedure :: pidotdot => ThermalNuBackground_pidotdot
     procedure :: pidotdotdot => ThermalNuBackground_pidotdotdot
     ! EFTCAMB MOD END.
     procedure :: find_nu_mass_for_rho => ThermalNuBackground_find_nu_mass_for_rho
+    procedure :: omnuh2_from_mass => ThermalNuBackground_omnuh2_from_mass
     end type TThermalNuBackground
 
-    Type(TThermalNuBackground), target :: ThermalNuBackground
-    class(TThermalNuBackground), pointer :: ThermalNuBack !ifort workaround
+    type(TThermalNuBackground) :: ThermalNuBackground
 
-    ! EFTCAMB MOD START: compatibility with massive neutrinos
-    public fermi_dirac_const,  sum_mnu_for_m1, neutrino_mass_fac, TNuPerturbations, &
-           ThermalNuBackground, ThermalNuBack, TThermalNuBackground
-    ! EFTCAMB MOD END.
+    public fermi_dirac_const, sum_mnu_for_m1, sum_mnu_for_m3, neutrino_mass_fac, TNuPerturbations, &
+        ThermalNuBackground
 
     contains
 
-    subroutine sum_mnu_for_m1(summnu,dsummnu, m1, targ, sgn)
+    pure subroutine sum_mnu_for_m1(summnu, dsummnu, m1, targ, sgn)
     use constants
     real(dl), intent(in) :: m1, targ, sgn
     real(dl), intent(out) :: summnu, dsummnu
-    real(dl) :: m2,m3
+    real(dl) :: m2, m3
 
     m2 = sqrt(m1**2 + delta_mnu21)
     m3 = sqrt(m1**2 + sgn*delta_mnu31)
     summnu = m1 + m2 + m3 - targ
-    dsummnu = m1/m2+m1/m3 + 1
+    dsummnu = m1/m2 + m1/m3 + 1
 
     end subroutine sum_mnu_for_m1
 
-    subroutine TNuPerturbations_init(this,Accuracy)
-    !Set up which momenta to integrate the neutrino perturbations, depending on accuracy
-    !Using three optimized momenta works very well in most cases
+    pure subroutine sum_mnu_for_m3(summnu, dsummnu, m3, targ, unused)
+    use constants
+    real(dl), intent(in) :: m3, targ, unused
+    real(dl), intent(out) :: summnu, dsummnu
+    real(dl) :: m1, m2
+
+    m1 = sqrt(m3**2 + delta_mnu31)
+    m2 = sqrt(m3**2 + delta_mnu31 + delta_mnu21)
+    summnu = m1 + m2 + m3 - targ
+    dsummnu = m3/m1 + m3/m2 + 1
+
+    end subroutine sum_mnu_for_m3
+
+    subroutine TNuPerturbations_init(this, Accuracy)
+    ! Set up which momenta to integrate the neutrino perturbations, depending on accuracy
+    ! Using three optimized momenta works very well in most cases
     class(TNuPerturbations) :: this
     real(dl), intent(in) :: Accuracy
-    real(dl) :: dq,dlfdlq, q
+    real(dl) :: dq, dlfdlq, q
     integer i
 
-    this%nqmax=3
-    if (Accuracy>1) this%nqmax=4
-    if (Accuracy>2) this%nqmax=5
-    if (Accuracy>3) this%nqmax=nint(Accuracy*10)
-    !note this may well be worse than the 5 optimized points
+    if (Accuracy > 3) then
+        this%nqmax = nint(Accuracy*10)
+    else if (Accuracy > 2) then
+        this%nqmax = 5
+    else if (Accuracy > 1) then
+        this%nqmax = 4
+    else
+        this%nqmax = 3
+    end if
+    ! note this may well be worse than the 5 optimized points
 
-    !We evolve evolve 4F_l/dlfdlq(i), so kernel includes dlfdlnq factor
-    !Integration scheme gets (Fermi-Dirac thing)*q^n exact,for n=-4, -2..2
-    !see CAMB notes
+    ! We evolve evolve 4F_l/dlfdlq(i), so kernel includes dlfdlnq factor
+    ! Integration scheme gets (Fermi-Dirac thing)*q^n exact,for n=-4, -2..2
+    ! see CAMB notes and https://camb.info/maple/nu_integration_kernels.py
     if (allocated(this%nu_q)) deallocate(this%nu_q, this%nu_int_kernel)
     allocate(this%nu_q(this%nqmax))
     allocate(this%nu_int_kernel(this%nqmax))
 
-    if (this%nqmax==3) then
-        !Accurate at 2e-4 level
-        this%nu_q(1:3) = (/0.913201, 3.37517, 7.79184/)
-        this%nu_int_kernel(1:3) = (/0.0687359, 3.31435, 2.29911/)
-    else if (this%nqmax==4) then
-        !This seems to be very accurate (limited by other numerics)
-        this%nu_q(1:4) = (/0.7, 2.62814, 5.90428, 12.0/)
-        this%nu_int_kernel(1:4) = (/0.0200251, 1.84539, 3.52736, 0.289427/)
-    else if (this%nqmax==5) then
-        !exact for n=-4,-2..3
-        !This seems to be very accurate (limited by other numerics)
-        this%nu_q(1:5) = (/0.583165, 2.0, 4.0, 7.26582, 13.0/)
-        this%nu_int_kernel(1:5) = (/0.0081201, 0.689407, 2.8063, 2.05156, 0.126817/)
+    if (this%nqmax == 3) then
+        ! Accurate at 2e-4 level
+        this%nu_q(1:3) = [0.913201, 3.37517, 7.79184]
+        this%nu_int_kernel(1:3) = [0.0687359, 3.31435, 2.29911]
+    else if (this%nqmax == 4) then
+        ! Free-node least-squares fit for n=-4,-2..2 and v(am/q), 1/v(am/q)
+        ! Original rule kept here for reference:
+        ! this%nu_q(1:4) = (/0.7, 2.62814, 5.90428, 12.0/)
+        ! this%nu_int_kernel(1:4) = (/0.0200251, 1.84539, 3.52736, 0.289427/)
+        this%nu_q(1:4) = [0.5802007037903776_dl, 2.2150938570691223_dl, 4.948032138986023_dl, 9.65253759848097_dl]
+        this%nu_int_kernel(1:4) = [0.0082119845039711_dl, 1.1143258498419168_dl, &
+            3.6819104154615907_dl, 0.8777790167504481_dl]
+    else if (this%nqmax == 5) then
+        ! Exact for n=-4,-2..2 with remaining freedom fit to v(am/q), 1/v(am/q)
+        ! Original rule kept here for reference:
+        ! this%nu_q(1:5) = (/0.583165, 2.0, 4.0, 7.26582, 13.0/)
+        ! this%nu_int_kernel(1:5) = (/0.0081201, 0.689407, 2.8063, 2.05156, 0.126817/)
+        this%nu_q(1:5) = [0.4620995950854295_dl, 1.7331898360630928_dl, 3.7956972681313816_dl, &
+            7.2113928588584990_dl, 13.2665914595911080_dl]
+        this%nu_int_kernel(1:5) = [0.0026946402277849193_dl, 0.46041071394952310_dl, 2.9207114780286405_dl, &
+            2.1821643017186352_dl, 0.11621584305889110_dl]
     else
         dq = (12 + this%nqmax/5)/real(this%nqmax)
-        do i=1,this%nqmax
-            q=(i-0.5d0)*dq
+        do i = 1, this%nqmax
+            q = (i - 0.5d0)*dq
             this%nu_q(i) = q
-            dlfdlq=-q/(1._dl+exp(-q))
-            this%nu_int_kernel(i)=dq*q**3/(exp(q)+1._dl) * (-0.25_dl*dlfdlq) !now evolve 4F_l/dlfdlq(i)
+            dlfdlq = -q/(1._dl + exp(-q))
+            this%nu_int_kernel(i) = dq*q**3/(exp(q) + 1._dl)*(-0.25_dl*dlfdlq) ! now evolve 4F_l/dlfdlq(i)
         end do
     end if
-    this%nu_int_kernel=this%nu_int_kernel/fermi_dirac_const
+    this%nu_int_kernel = this%nu_int_kernel/fermi_dirac_const
 
     end subroutine TNuPerturbations_init
 
-    subroutine ThermalNuBackground_init(this)
-    use splines
-    class(TThermalNuBackground) :: this
-    !  Initialize interpolation tables for massive neutrinos.
-    !  Use cubic splines interpolation of log rhonu and pnu vs. log a*m.
-    integer i
-    real(dl) am, rhonu,pnu
-    real(dl) spline_data(nrhopn)
-
-    if (allocated(this%r1)) return
-    ThermalNuBack => ThermalNuBackground !ifort bug workaround
-
-    ! EFTCAMB MOD START: compatibility with massive neutrinos
-    allocate(this%r1(nrhopn),this%p1(nrhopn),this%dr1(nrhopn),this%dp1(nrhopn),this%ddr1(nrhopn),this%ddp1(nrhopn),this%dddp1(nrhopn),this%ddddp1(nrhopn))
-    ! Original code:
-    ! allocate(this%r1(nrhopn),this%p1(nrhopn),this%dr1(nrhopn),this%dp1(nrhopn),this%ddr1(nrhopn))
-    ! EFTCAMB MOD END.
-
-    this%dam=(am_max-am_min)/(nrhopn-1)
-
-    ! EFTCAMB MOD START: compatibility with massive neutrinos
-    this%dlnam = -(log(am_min/am_max))/(nrhopn-1)
-    ! EFTCAMB MOD END.
-
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), &
-    !$OMP& PRIVATE(am,rhonu,pnu)
-    do i=1,nrhopn
-        am=am_min + (i-1)*this%dam
-        call nuRhoPres(am,rhonu,pnu)
-        this%r1(i)=rhonu
-        this%p1(i)=pnu
-    end do
-    !$OMP END PARALLEL DO
-
-    call splini(spline_data,nrhopn)
-    call splder(this%r1,this%dr1,nrhopn,spline_data)
-    call splder(this%p1,this%dp1,nrhopn,spline_data)
-    call splder(this%dr1,this%ddr1,nrhopn,spline_data)
-
-    ! EFTCAMB MOD START: compatibility with massive neutrinos
-    call splder(this%dp1,this%ddp1,nrhopn,spline_data)
-    call splder(this%ddp1,this%dddp1,nrhopn,spline_data)
-    call splder(this%dddp1,this%ddddp1,nrhopn,spline_data)
-    ! EFTCAMB MOD END.
-
-    end subroutine ThermalNuBackground_init
-
-    subroutine nuRhoPres(am,rhonu,pnu)
-    !  Compute the density and pressure of one eigenstate of massive neutrinos,
-    !  in units of the mean density of one flavor of massless neutrinos.
-    use splines
-    real(dl),  parameter :: qmax=30._dl
-    integer, parameter :: nq=100
-    real(dl) dum1(nq+1),dum2(nq+1)
-    real(dl), intent(in) :: am
-    real(dl), intent(out) ::  rhonu,pnu
-    integer i
-    real(dl) q,aq,v,aqdn,adq
-
-    !  q is the comoving momentum in units of k_B*T_nu0/c.
-    !  Integrate up to qmax and then use asymptotic expansion for remainder.
-    adq=qmax/nq
-    dum1(1)=0._dl
-    dum2(1)=0._dl
-    do  i=1,nq
-        q=i*adq
-        aq=am/q
-        v=1._dl/sqrt(1._dl+aq*aq)
-        aqdn=adq*q*q*q/(exp(q)+1._dl)
-        dum1(i+1)=aqdn/v
-        dum2(i+1)=aqdn*v
-    end do
-    call splint(dum1,rhonu,nq+1)
-    call splint(dum2,pnu,nq+1)
-    !  Apply asymptotic corrrection for q>qmax and normalize by relativistic
-    !  energy density.
-    rhonu=(rhonu+dum1(nq+1)/adq)/fermi_dirac_const
-    pnu=(pnu+dum2(nq+1)/adq)/fermi_dirac_const/3._dl
-
-    end subroutine nuRhoPres
-
-    subroutine ThermalNuBackground_rho_P(this,am,rhonu,pnu)
-    class(TThermalNuBackground) :: this
+    pure subroutine ThermalNuBackground_rho_P(this, am, rhonu, pnu)
+    class(TThermalNuBackground), intent(in) :: this
     real(dl), intent(in) :: am
     real(dl), intent(out) :: rhonu, pnu
-    real(dl) d, logam, am2
-    integer i
+    real(dl) am2, am4, z, rfit, pfit
     !  Compute massive neutrino density and pressure in units of the mean
-    !  density of one eigenstate of massless neutrinos.  Use cubic splines to
-    !  interpolate from a table. Accuracy generally better than 1e-5.
+    !  density of one eigenstate of massless neutrinos. Use series solutions or
+    !  direct smooth fits.
 
-    if (am <= am_minp) then
-        if (am< 0.01_dl) then
-            rhonu=1._dl + const2*am**2
-            pnu=(2-rhonu)/3._dl
-        else
-            !Higher order expansion result less obvious, Appendix A of arXiv:0911.2714
-            am2=am**2
-            logam = log(am)
-            rhonu = 1+am2*(const2+am2*(.1099926669d-1*logam-.3492416767d-2-.5866275571d-2*am))
-            pnu = (1+am2*(-const2+am2*(-.3299780009d-1*logam-.5219952794d-3+.2346510229d-1*am)))/3
-        end if
+    if (am <= nu_rhop_am_min) then
+        am2 = am**2
+        am4 = am2**2
+        rhonu = 1._dl + const2*am2 + am4*(nu_low_rho_c(0) + am2*nu_low_rho_c(1))
+        pnu = (1._dl - const2*am2)/3._dl + am4*(nu_low_p_c(0) + am2*nu_low_p_c(1))
         return
-    else if (am >= am_maxp) then
-        !Simple series solution (expanded in 1/(a*m))
+    else if (am >= nu_rhop_am_max) then
+        ! Simple series solution (expanded in 1/(a*m))
         rhonu = 3/(2*fermi_dirac_const)*(zeta3*am + ((15*zeta5)/2 - 945._dl/16*zeta7/am**2)/am)
-        pnu = 900._dl/120._dl/fermi_dirac_const*(zeta5-63._dl/4*Zeta7/am**2)/am
+        pnu = 900._dl/120._dl/fermi_dirac_const*(zeta5 - 63._dl/4*zeta7/am**2)/am
         return
     end if
 
-    ! EFTCAMB MOD START: fix for weird expansion history
-    d=(am-am_min)/this%dam+1._dl
-    i=int(d)
-    i=min(i,nrhopn-1)
-    i=max(i,1)
-    d=d-i
-    ! ORIGINAL CODE :
-    !    d=(am-am_min)/this%dam+1._dl
-    !    i=int(d)
-    !    d=d-i
-    ! EFTCAMB MOD END
+    z = ((am - nu_rhop_fit_c)/(am + nu_rhop_fit_c))*nu_rhop_fit_inv_zmax
 
-    !  Cubic spline interpolation.
-    rhonu=this%r1(i)+d*(this%dr1(i)+d*(3._dl*(this%r1(i+1)-this%r1(i))-2._dl*this%dr1(i) &
-        -this%dr1(i+1)+d*(this%dr1(i)+this%dr1(i+1)+2._dl*(this%r1(i)-this%r1(i+1)))))
-    pnu=this%p1(i)+d*(this%dp1(i)+d*(3._dl*(this%p1(i+1)-this%p1(i))-2._dl*this%dp1(i) &
-        -this%dp1(i+1)+d*(this%dp1(i)+this%dp1(i+1)+2._dl*(this%p1(i)-this%p1(i+1)))))
+    rfit = (((((nu_fit_rho_c(5)*z + nu_fit_rho_c(4))*z + nu_fit_rho_c(3))*z &
+        + nu_fit_rho_c(2))*z + nu_fit_rho_c(1))*z + nu_fit_rho_c(0))
+
+    pfit = ((((((nu_fit_p_c(6)*z + nu_fit_p_c(5))*z + nu_fit_p_c(4))*z &
+        + nu_fit_p_c(3))*z + nu_fit_p_c(2))*z + nu_fit_p_c(1))*z &
+        + nu_fit_p_c(0))
+
+    rhonu = (1._dl + nu_fit_rho_scale*am)*rfit
+    pnu = pfit/(1._dl + nu_fit_p_denom_scale*am)
 
     end subroutine ThermalNuBackground_rho_P
 
-    subroutine ThermalNuBackground_rho(this,am,rhonu)
-    class(TThermalNuBackground) :: this
+    pure subroutine ThermalNuBackground_rho(this, am, rhonu)
+    class(TThermalNuBackground), intent(in) :: this
     real(dl), intent(in) :: am
     real(dl), intent(out) :: rhonu
-    real(dl) d, am2
-    integer i
+    real(dl) am2, am4, z, rfit
 
     !  Compute massive neutrino density in units of the mean
-    !  density of one eigenstate of massless neutrinos.  Use series solutions or
-    !  cubic splines to interpolate from a table.
+    !  density of one eigenstate of massless neutrinos. Use series solutions or
+    !  direct smooth fits.
 
-    if (am <= am_minp) then
-        if (am < 0.01_dl) then
-            rhonu=1._dl + const2*am**2
-        else
-            am2=am**2
-            rhonu = 1+am2*(const2+am2*(.1099926669d-1*log(am)-.3492416767d-2-.5866275571d-2*am))
-        end if
+    if (am <= nu_rhop_am_min) then
+        am2 = am**2
+        am4 = am2**2
+        rhonu = 1._dl + const2*am2 + am4*(nu_low_rho_c(0) + am2*nu_low_rho_c(1))
         return
-    else if (am >= am_maxp) then
+    else if (am >= nu_rhop_am_max) then
         rhonu = 3/(2*fermi_dirac_const)*(zeta3*am + ((15*zeta5)/2 - 945._dl/16*zeta7/am**2)/am)
         return
     end if
 
-    ! EFTCAMB MOD START: fix for weird expansion history
-    d=(am-am_min)/this%dam+1._dl
-    i=int(d)
-    i=min(i,nrhopn-1)
-    i=max(i,1)
-    d=d-i
-    ! ORIGINAL CODE :
-    !    d=(am-am_min)/this%dam+1._dl
-    !    i=int(d)
-    !    d=d-i
-    ! EFTCAMB MOD END
+    z = ((am - nu_rhop_fit_c)/(am + nu_rhop_fit_c))*nu_rhop_fit_inv_zmax
 
-    !  Cubic spline interpolation.
-    rhonu=this%r1(i)+d*(this%dr1(i)+d*(3._dl*(this%r1(i+1)-this%r1(i))-2._dl*this%dr1(i) &
-        -this%dr1(i+1)+d*(this%dr1(i)+this%dr1(i+1)+2._dl*(this%r1(i)-this%r1(i+1)))))
+    rfit = (((((nu_fit_rho_c(5)*z + nu_fit_rho_c(4))*z + nu_fit_rho_c(3))*z &
+        + nu_fit_rho_c(2))*z + nu_fit_rho_c(1))*z + nu_fit_rho_c(0))
+
+    rhonu = (1._dl + nu_fit_rho_scale*am)*rfit
 
     end subroutine ThermalNuBackground_rho
 
-    function rho_err(this, nu_mass)
-    class(TThermalNuBackground) :: this
-    real(dl) rho_err, nu_mass, rhonu
+    pure function ThermalNuBackground_omnuh2_from_mass(this, mass, degeneracy, number, TCMB) result(omnuh2)
+    ! Present-day physical density of an eigenstate of "number" neutrinos of physical mass "mass" in eV,
+    ! sharing total relativistic degeneracy "degeneracy" (so the eigenstate temperature is
+    ! (degeneracy/number)^(1/4) times the standard neutrino temperature).
+    ! Exact inverse of the omnuh2 -> find_nu_mass_for_rho mapping used to set nu_masses.
+    class(TThermalNuBackground), intent(in) :: this
+    real(dl), intent(in) :: mass, degeneracy, number, TCMB
+    real(dl) omnuh2, T_nu, rhonu
 
-    call this%rho(nu_mass, rhonu)
-    rho_err = rhonu - this%target_rho
+    T_nu = k_B*TCMB/eV*(4._dl/11)**(1._dl/3) ! standard neutrino temperature in eV
+    call this%rho(mass/(T_nu*(degeneracy/number)**0.25_dl), rhonu)
+
+    ! One massless eigenstate has omnuh2 = T_nu*(TCMB/COBE_CMBTemp)**3/(neutrino_mass_fac*nu_fit_rho_scale),
+    ! since rho -> nu_fit_rho_scale*am when non-relativistic. Using rhonu rather than the non-relativistic
+    ! proxy sum(mass)/neutrino_mass_fac adds the finite-temperature correction, and stays finite as mass -> 0.
+    omnuh2 = degeneracy*T_nu*(TCMB/COBE_CMBTemp)**3*rhonu/(neutrino_mass_fac*nu_fit_rho_scale)
+
+    end function ThermalNuBackground_omnuh2_from_mass
+
+    function rho_err(obj, nu_mass)
+    class(*) :: obj
+    real(dl), intent(in) :: nu_mass
+    real(dl) rho_err, rhonu
+
+    select type (this => obj)
+    class is (TThermalNuBackground)
+        call this%rho(nu_mass, rhonu)
+        rho_err = rhonu - this%target_rho
+    class default
+        error stop 'rho_err: expected TThermalNuBackground'
+    end select
 
     end function rho_err
 
-    function ThermalNuBackground_find_nu_mass_for_rho(this,rho) result(nu_mass)
+    function ThermalNuBackground_find_nu_mass_for_rho(this, rho) result(nu_mass)
     !  Get eigenstate mass given input density (rho is neutrino density in units of one massless)
-    !  nu_mass=m_n*c**2/(k_B*T_nu0).
+    !  nu_mass = m_n*c**2/(k_B*T_nu0).
     !  Get number density n of neutrinos from
     !  rho_massless/n = int q^3/(1+e^q) / int q^2/(1+e^q)=7/180 pi^4/Zeta(3)
     !  then m = Omega_nu/N_nu rho_crit /n if non-relativistic
@@ -309,167 +291,181 @@
     use config
     class(TThermalNuBackground) :: this
     real(dl), intent(in) :: rho
-    real(dl) nu_mass, rhonu, rhonu1, delta
+    real(dl) nu_mass, rhonu, delta, y, B, rhonudot, xzero
     real(dl) fzero
     integer iflag
 
-    if (rho <= 1.001_dl) then
-        !energy density all accounted for by massless result
-        nu_mass=0
-    else
-        !Get mass assuming fully non-relativistic
-        nu_mass=fermi_dirac_const/(1.5d0*zeta3)*rho
+    if (rho <= 1._dl) then
+        ! rho < 1 is unphysical (massless is the minimum); can occur since the input rho is
+        ! only an approximate non-relativistic proxy for very light neutrinos.
+        nu_mass = 0
+    else if (rho <= 1.005_dl) then
+        ! Low-mass inverse series (reversion of rho-1 = const2*am**2 + nu_low_rho_c(0)*am**4 + ...
+        ! for y = am**2), where solving directly is poorly conditioned.
 
-        if (nu_mass>4) then
+        delta = rho - 1._dl
+
+        y = delta/const2 &
+            - nu_low_rho_c(0)*delta**2/const2**3
+
+        nu_mass = sqrt(max(0._dl, y))
+    else
+        ! Get mass assuming fully non-relativistic
+        nu_mass = fermi_dirac_const/(1.5d0*zeta3)*rho
+
+        if (nu_mass > 4) then
             !  perturbative correction for velocity when nearly non-relativistic
             !  Error due to velocity < 1e-5 for mnu~0.06 but can easily correct (assuming non-relativistic today)
-            !  Note that python does not propagate mnu to omnuh2 consistently to the same accuracy; but this makes
-            !  fortran more internally consistent between input and computed Omega_nu h^2
 
-            !Make perturbative correction for the tiny error due to the neutrino velocity
+            ! First relativistic correction from analytic asymptotic inversion
+            B = 15._dl*zeta5/(2._dl*zeta3)
+            nu_mass = nu_mass - B/nu_mass
+
+            ! One Newton correction using d rho / d ln(am)
             call this%rho(nu_mass, rhonu)
-            call this%rho(nu_mass*0.9, rhonu1)
-            delta = rhonu - rho
-            nu_mass = nu_mass*(1 + delta/((rhonu1 - rhonu)/0.1) )
+            rhonudot = this%drho(nu_mass, 1._dl)
+
+            ! drho(am,1) = am * d rho / d am
+            nu_mass = nu_mass - nu_mass*(rhonu - rho)/rhonudot
         else
-            !Directly solve to avoid issues with perturbative result when no longer very relativistic
+            ! Directly solve to avoid issues with perturbative result when no longer very relativistic
             this%target_rho = rho
-            call brentq(this,rho_err,0._dl,nu_mass,0.01_dl,nu_mass,fzero,iflag)
-            if (iflag/=0) call GlobalError('find_nu_mass_for_rho failed to find neutrino mass')
+            call brentq(this, rho_err, 0._dl, nu_mass, 0.01_dl, xzero, fzero, iflag)
+            if (iflag /= 0) call GlobalError('find_nu_mass_for_rho failed to find neutrino mass')
+            nu_mass = xzero
         end if
     end if
 
     end function ThermalNuBackground_find_nu_mass_for_rho
 
+    pure function ThermalNuBackground_drho(this, am, adotoa) result(rhonudot)
+    ! Compute the time derivative of the mean density in massive neutrinos
+    class(TThermalNuBackground), intent(in) :: this
+    real(dl), intent(in) :: adotoa
+    real(dl) rhonudot
+    real(dl) am2, z, Dfit
+    real(dl), intent(in) :: am
 
-    function ThermalNuBackground_drho(this,am,adotoa) result (rhonudot)
-    !  Compute the time derivative of the mean density in massive neutrinos
-    class(TThermalNuBackground) :: this
-    real(dl) adotoa,rhonudot
-    real(dl) d, am2
-    real(dl), intent(IN) :: am
-    integer i
-
-    if (am< am_minp) then
-        !rhonudot = 2*const2*am**2*adotoa
+    if (am <= am_min) then
+        ! rhonudot = 2*const2*am**2*adotoa
         am2 = am**2
-        rhonudot=  am**2*(2*const2 +am2*(0.1759882671_dl*log(am)+.3211546524d-1 -0.1466568893_dl*am))*adotoa
-    else if (am>am_maxp) then
-        rhonudot = 3/(2*fermi_dirac_const)*(zeta3*am +( -(15*zeta5)/2 + 2835._dl/16*zeta7/am**2)/am)*adotoa
+        rhonudot = am2*(2*const2 + am2*(.4399706676d-1*log(am) &
+            - .2970400378d-2 - .29331377855d-1*am))*adotoa
+    else if (am >= am_max) then
+        rhonudot = 3/(2*fermi_dirac_const)*(zeta3*am + (-(15*zeta5)/2 + 2835._dl/16*zeta7/am**2)/am)*adotoa
     else
+        z = ((am - nu_fit_c)/(am + nu_fit_c))*nu_fit_inv_zmax
 
-        ! EFTCAMB MOD START: fix for weird expansion history
-        d=(am-am_min)/this%dam+1._dl
-        i=int(d)
-        i=min(i,nrhopn-1)
-        i=max(i,1)
-        d=d-i
-        ! ORIGINAL CODE :
-        !    d=(am-am_min)/this%dam+1._dl
-        !    i=int(d)
-        !    d=d-i
-        !EFTCAMB MOD END
+        Dfit = (((((nu_fit_D_c(5)*z + nu_fit_D_c(4))*z + nu_fit_D_c(3))*z &
+            + nu_fit_D_c(2))*z + nu_fit_D_c(1))*z + nu_fit_D_c(0))
 
-        !  Cubic spline interpolation for rhonudot.
-        rhonudot=this%dr1(i)+d*(this%ddr1(i)+d*(3._dl*(this%dr1(i+1)-this%dr1(i)) &
-            -2._dl*this%ddr1(i)-this%ddr1(i+1)+d*(this%ddr1(i)+this%ddr1(i+1) &
-            +2._dl*(this%dr1(i)-this%dr1(i+1)))))
-
-        rhonudot=adotoa*rhonudot/this%dam*am
+        rhonudot = am**2/(1._dl + 2._dl*am)*Dfit*adotoa
     end if
 
     end function ThermalNuBackground_drho
 
     ! EFTCAMB MOD START: compatibility with massive neutrinos
-    function ThermalNuBackground_pidot(this,am,adotoa,presnu) result (presnudot)
-        class(TThermalNuBackground) :: this
-        real(dl) adotoa,presnu,presnudot
-        real(dl) d
-        real(dl), intent(IN) :: am
-        integer i
+    pure subroutine nu_pressure_lnam_derivs(am, dP1, dP2, dP3)
+    ! First three derivatives of the massive neutrino pressure, as given by ThermalNuBackground_rho_P,
+    ! with respect to log(a*m). Analytic derivatives of the same series and fits used for the pressure.
+    real(dl), intent(in) :: am
+    real(dl), intent(out) :: dP1, dP2, dP3
+    real(dl) am2, am4, am6, inv_am, inv_am3, pref
+    real(dl) z, zw, zww, zwww, f, f1, f2, f3, fw, fww, fwww
+    real(dl) s, g, gw, gww, gwww, Pw, Pww, Pwww
+    integer i
 
-        if (am< am_minp) then
-            presnudot = -2*const2*am**2*adotoa/3._dl
-        else if (am>am_maxp) then
-            presnudot = -((15._dl*(4._dl*am**2*zeta5 -189._dl*Zeta7))/(8._dl*am**3*fermi_dirac_const))*adotoa
-        else
-            d=(am-am_min)/this%dam+1._dl
-            i=int(d)
-            i=min(i,nrhopn-1)
-            i=max(i,1)
-            d=d-i
+    if (am <= nu_rhop_am_min) then
+        ! P = (1 - const2*am**2)/3 + am**4*(c0 + c1*am**2), with d(am**n)/dlog(am) = n*am**n
+        am2 = am**2
+        am4 = am2**2
+        am6 = am4*am2
+        dP1 = -2._dl*const2/3._dl*am2 + 4._dl*nu_low_p_c(0)*am4 + 6._dl*nu_low_p_c(1)*am6
+        dP2 = -4._dl*const2/3._dl*am2 + 16._dl*nu_low_p_c(0)*am4 + 36._dl*nu_low_p_c(1)*am6
+        dP3 = -8._dl*const2/3._dl*am2 + 64._dl*nu_low_p_c(0)*am4 + 216._dl*nu_low_p_c(1)*am6
+    else if (am >= nu_rhop_am_max) then
+        ! P = 900/120/fermi_dirac_const*(zeta5/am - 63/4*zeta7/am**3)
+        pref = 900._dl/120._dl/fermi_dirac_const
+        inv_am = 1._dl/am
+        inv_am3 = inv_am**3
+        dP1 = pref*(-zeta5*inv_am + 3._dl*63._dl/4._dl*zeta7*inv_am3)
+        dP2 = pref*(zeta5*inv_am - 9._dl*63._dl/4._dl*zeta7*inv_am3)
+        dP3 = pref*(-zeta5*inv_am + 27._dl*63._dl/4._dl*zeta7*inv_am3)
+    else
+        ! P = f(z)*g(am), with f the pressure fit polynomial in z = z_scale*(am - c)/(am + c)
+        ! and g = 1/(1 + nu_fit_p_denom_scale*am). Derivatives first in am, then converted to log(am).
+        z = ((am - nu_rhop_fit_c)/(am + nu_rhop_fit_c))*nu_rhop_fit_inv_zmax
+        zw = 2._dl*nu_rhop_fit_inv_zmax*nu_rhop_fit_c/(am + nu_rhop_fit_c)**2
+        zww = -2._dl*zw/(am + nu_rhop_fit_c)
+        zwww = -3._dl*zww/(am + nu_rhop_fit_c)
+        ! Horner evaluation of the polynomial and its first three derivatives in z
+        f = nu_fit_p_c(6)
+        f1 = 0._dl
+        f2 = 0._dl
+        f3 = 0._dl
+        do i = 5, 0, -1
+            f3 = f3*z + 3._dl*f2
+            f2 = f2*z + 2._dl*f1
+            f1 = f1*z + f
+            f = f*z + nu_fit_p_c(i)
+        end do
+        fw = f1*zw
+        fww = f2*zw**2 + f1*zww
+        fwww = f3*zw**3 + 3._dl*f2*zw*zww + f1*zwww
+        s = nu_fit_p_denom_scale
+        g = 1._dl/(1._dl + s*am)
+        gw = -s*g**2
+        gww = 2._dl*s**2*g**3
+        gwww = -6._dl*s**3*g**4
+        Pw = fw*g + f*gw
+        Pww = fww*g + 2._dl*fw*gw + f*gww
+        Pwww = fwww*g + 3._dl*fww*gw + 3._dl*fw*gww + f*gwww
+        dP1 = am*Pw
+        dP2 = am*Pw + am**2*Pww
+        dP3 = am*Pw + 3._dl*am**2*Pww + am**3*Pwww
+    end if
 
-            !  Cubic spline interpolation for pnudot.
-            presnudot=this%dp1(i)+d*(this%ddp1(i)+d*(3._dl*(this%dp1(i+1)-this%dp1(i)) &
-                -2._dl*this%ddp1(i)-this%ddp1(i+1)+d*(this%ddp1(i)+this%ddp1(i+1) &
-                +2._dl*(this%dp1(i)-this%dp1(i+1)))))
-            presnudot=adotoa*presnudot/this%dam*am
-        end if
+    end subroutine nu_pressure_lnam_derivs
+
+    pure function ThermalNuBackground_pidot(this, am, adotoa, presnu) result(presnudot)
+    ! Conformal time derivative of the massive neutrino pressure. presnu is kept for interface compatibility.
+    class(TThermalNuBackground), intent(in) :: this
+    real(dl), intent(in) :: am, adotoa, presnu
+    real(dl) presnudot
+    real(dl) dP1, dP2, dP3
+
+    call nu_pressure_lnam_derivs(am, dP1, dP2, dP3)
+    presnudot = dP1*adotoa
 
     end function ThermalNuBackground_pidot
 
-    function ThermalNuBackground_pidotdot(this,am,adotoa,Hdot,presnu,presnudot) result (presnudotdot)
-        class(TThermalNuBackground) :: this
-        real(dl) adotoa,Hdot,presnu,presnudot,presnudotdot
-        real(dl) d
-        real(dl), intent(in) :: am
-        integer i
+    pure function ThermalNuBackground_pidotdot(this, am, adotoa, Hdot, presnu, presnudot) result(presnudotdot)
+    ! Second conformal time derivative of the massive neutrino pressure.
+    ! presnu and presnudot are kept for interface compatibility.
+    class(TThermalNuBackground), intent(in) :: this
+    real(dl), intent(in) :: am, adotoa, Hdot, presnu, presnudot
+    real(dl) presnudotdot
+    real(dl) dP1, dP2, dP3
 
-        if (am< am_minp) then
-            presnudotdot = presnudot*(adotoa +Hdot/adotoa) +am**2*adotoa**2*(-2._dl*const2/3._dl)
-        else if (am>am_maxp) then
-            presnudotdot = presnudot*(adotoa +Hdot/adotoa) +am**2*adotoa**2*(&
-                &-((15._dl*zeta5)/(am**3*fermi_dirac_const)) + (15._dl*(4._dl*am**2*zeta5 -189._dl*Zeta7))/(2._dl*am**5*fermi_dirac_const))
-        else
-
-            d=log(am/am_min)/this%dlnam
-            i=int(d)+1
-            i=min(i,nrhopn-1)
-            i=max(i,1)
-            d=d+1._dl
-            d=d-i
-
-            presnudotdot = this%ddp1(i)+d*(this%dddp1(i)+d*(3._dl*(this%ddp1(i+1)-this%ddp1(i))-2._dl*this%dddp1(i) &
-                -this%dddp1(i+1)+d*(this%dddp1(i)+this%dddp1(i+1)+2._dl*(this%ddp1(i)-this%ddp1(i+1)))))
-
-            presnudotdot = +adotoa**2*presnu*presnudotdot/this%dlnam +Hdot/adotoa*presnudot +presnudot**2/presnu
-
-        end if
+    call nu_pressure_lnam_derivs(am, dP1, dP2, dP3)
+    presnudotdot = dP2*adotoa**2 + dP1*Hdot
 
     end function ThermalNuBackground_pidotdot
 
-    function ThermalNuBackground_pidotdotdot(this,am,adotoa,Hdot,Hdotdot,presnu,presnudot,presnudotdot) result (presnudotdotdot)
-        class(TThermalNuBackground) :: this
-        real(dl) adotoa,Hdot,Hdotdot,presnu,presnudot,presnudotdot,presnudotdotdot
-        real(dl) d
-        real(dl), intent(in) :: am
-        integer i
+    pure function ThermalNuBackground_pidotdotdot(this, am, adotoa, Hdot, Hdotdot, presnu, presnudot, &
+        presnudotdot) result(presnudotdotdot)
+    ! Third conformal time derivative of the massive neutrino pressure.
+    ! presnu, presnudot and presnudotdot are kept for interface compatibility.
+    class(TThermalNuBackground), intent(in) :: this
+    real(dl), intent(in) :: am, adotoa, Hdot, Hdotdot, presnu, presnudot, presnudotdot
+    real(dl) presnudotdotdot
+    real(dl) dP1, dP2, dP3
 
-        if (am< am_minp) then
-            presnudotdotdot = presnudotdot*( adotoa+Hdot/adotoa )+presnudot*( Hdot+ Hdotdot/adotoa -( Hdot/adotoa )**2 )&
-                &-4._dl/3._dl*const2*( adotoa*Hdot +adotoa**3 )*am**2
-        else if (am>am_maxp) then
-            presnudotdotdot = presnudotdot*( adotoa+Hdot/adotoa )+presnudot*( Hdot+ Hdotdot/adotoa -( Hdot/adotoa )**2 )&
-                & +30._dl*adotoa*Hdot*( zeta5/fermi_dirac_const/am -189._dl/2._dl*zeta7/fermi_dirac_const/am**3 )&
-                & +15._dl*adotoa**3*( -zeta5/fermi_dirac_const/am +1.5_dl*189._dl*zeta7/fermi_dirac_const/am**3 )
-        else
-
-            d=log(am/am_min)/this%dlnam
-            i=int(d)+1
-            i=min(i,nrhopn-1)
-            i=max(i,1)
-            d=d+1._dl
-            d=d-i
-
-            presnudotdotdot = this%dddp1(i)+d*(this%ddddp1(i)+d*(3._dl*(this%dddp1(i+1)-this%dddp1(i))-2._dl*this%ddddp1(i) &
-                -this%ddddp1(i+1)+d*(this%ddddp1(i)+this%ddddp1(i+1)+2._dl*(this%dddp1(i)-this%dddp1(i+1)))))
-
-            presnudotdotdot = presnu*adotoa**4*presnudotdotdot/this%dlnam +3._dl*( presnudotdot*Hdot +presnudot*presnudotdot*adotoa/presnu &
-                &-presnudot**2*Hdot/presnu -presnudot*Hdot**3/adotoa ) -2._dl*presnudot**3/presnu*adotoa +presnu*Hdotdot
-
-        end if
+    call nu_pressure_lnam_derivs(am, dP1, dP2, dP3)
+    presnudotdotdot = dP3*adotoa**3 + 3._dl*dP2*adotoa*Hdot + dP1*Hdotdot
 
     end function ThermalNuBackground_pidotdotdot
+
     ! EFTCAMB MOD END.
 
     end module MassiveNu

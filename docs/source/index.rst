@@ -12,7 +12,8 @@ and quickly see some of the capabilities. There's also an `AI help assistant <ht
 with up-to-date knowledge of the full Python documentation,
 and you can use with code execution in `CMB Agent <https://github.com/CMBAgents/cmbagent/>`_.
 
-There are also `technical notes <https://cosmologist.info/notes/CAMB.pdf>`_,
+There are also the `CAMB v2 paper <https://arxiv.org/abs/2607.14854>`_,
+`technical notes <https://cosmologist.info/notes/CAMB.pdf>`_,
 the `symbolic equation notebook <https://camb.readthedocs.io/en/latest/ScalEqs.html>`_,
 and an `LLM context file <https://camb.readthedocs.io/en/latest/_static/camb_docs_combined.md>`_ that you can use in
 system prompts or as part of a documentation database.
@@ -28,8 +29,8 @@ If you want to work on the code from `GitHub <https://github.com/cmbant/camb>`_,
     git clone --recursive https://github.com/cmbant/CAMB.git
     pip install -e ./CAMB [--user]
 
-You will need ifort or gfortran 6 or higher installed (and on your path) to compile from source;
-you can see :ref:`fortran-compilers` for compiler installation details if needed.
+You will need ifort or gfortran installed (and on your path) to compile from source (LLVM flang also works
+experimentally); you can see :ref:`fortran-compilers` for compiler installation details if needed.
 If you have gfortran installed, "python setup.py make" will build
 the Fortran library on all systems (including Windows without directly using a Makefile), and can be used to update
 a source installation after changes or pulling an updated version.
@@ -52,6 +53,7 @@ You can also run CAMB from the command line reading parameters from a .ini file,
 
 
 Sample .ini files can be obtained from the `repository <https://github.com/cmbant/CAMB/tree/master/inifiles>`_. You can load parameters programmatically from an .ini file or URL using :func:`.camb.read_ini`.
+For stability testing against higher-accuracy settings, see :ref:`check-accuracy`.
 
 Main high-level modules:
 
@@ -61,6 +63,7 @@ Main high-level modules:
    camb
    model
    results
+   bispectrum
    symbolic
 
 Other modules:
@@ -72,6 +75,7 @@ Other modules:
    dark_energy
    initialpower
    nonlinear
+   spk
    reionization
    recombination
    sources
@@ -83,6 +87,7 @@ Other modules:
    :maxdepth: 1
 
    transfer_variables
+   check_accuracy
    modifying_code
    variables_guide
    fortran_compilers

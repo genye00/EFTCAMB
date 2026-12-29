@@ -142,7 +142,7 @@ def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, 
         if ll < 500:
             lcalc = lsall[0 : lpmax - 2]
         else:
-            # sampling in L', with denser around L~L'
+            # Sample in L', with denser sampling around L~L'.
             lcalc = np.hstack(
                 (
                     lsall[0:20:4],
@@ -208,7 +208,7 @@ def get_field_rotation_BB(params, lmax=None, acc=1, CMB_unit="muK", raw_cl=False
 
     par_CMB = params.copy()
     lmax = (lmax or 10000) * 2
-    par_CMB.set_for_lmax(lmax)
+    par_CMB.set_for_lmax(lmax, lens_potential_accuracy=0)
     par_CMB.WantScalars = True
     par_CMB.WantCls = True
     results = camb.get_results(par_CMB)

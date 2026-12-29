@@ -1,7 +1,9 @@
 import os
 import pickle
 import platform
+import subprocess
 import sys
+import tempfile
 import unittest
 
 import numpy as np
@@ -11,10 +13,19 @@ try:
 except ImportError:
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
     import camb
-from camb import bbn, correlations, dark_energy, initialpower, model
+from camb import bbn, constants, correlations, dark_energy, inifile, initialpower, model, recombination, sources
 from camb.baseconfig import CAMBError, CAMBParamRangeError, CAMBValueError
 
-fast = "ci fast" in os.getenv("GITHUB_ACTIONS", "")
+
+def new_def_params(**kwargs):
+    pars = camb.CAMBparams(**kwargs)
+    pars.Recomb.set_params(recfast_approx_model=recombination.recfast_planck)
+    return pars
+
+
+def def_set_params(**kwargs):
+    kwargs.setdefault("recfast_approx_model", recombination.recfast_planck)
+    return camb.set_params(**kwargs)
 
 
 class CambTest(unittest.TestCase):
@@ -23,7 +34,7 @@ class CambTest(unittest.TestCase):
         if os.path.exists(ini):
             pars = camb.read_ini(ini)
             self.assertTrue(np.abs(camb.get_background(pars).cosmomc_theta() * 100 / 1.040909 - 1) < 2e-5)
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=68.5, ombh2=0.022, mnu=0, omch2=0.1)
         self.assertAlmostEqual(pars.omegam, (0.022 + 0.1) / 0.685**2)
         with self.assertRaises(AttributeError):
@@ -67,16 +78,74 @@ class CambTest(unittest.TestCase):
             pars.nu_mass_degeneracies = np.zeros(7)
         pars.nu_mass_eigenstates = 0
         self.assertFalse(len(pars.nu_mass_degeneracies[:1]))
-        pars = camb.set_params(**{"InitPower.ns": 1.2, "WantTransfer": True})
+        pars = def_set_params(**{"InitPower.ns": 1.2, "WantTransfer": True})
         self.assertEqual(pars.InitPower.ns, 1.2)
         self.assertTrue(pars.WantTransfer)
         pars.DarkEnergy = None
-        pars = camb.set_params(**{"H0": 67, "ombh2": 0.002, "r": 0.1, "Accuracy.AccurateBB": True})
+        pars = def_set_params(**{"H0": 67, "ombh2": 0.002, "r": 0.1, "Accuracy.AccurateBB": True})
         self.assertEqual(pars.Accuracy.AccurateBB, True)
+
+        pars = new_def_params()
+        pars.set_for_lmax(2500)
+        self.assertEqual(pars.max_eta_k, 72000)
+        self.assertEqual(pars.NonLinear, model.NonLinear_lens)
+        pars = new_def_params()
+        pars.set_for_lmax(2500, lens_potential_accuracy=0)
+        self.assertEqual(pars.max_eta_k, (2500 + 200) * 2.5)
+        self.assertEqual(pars.NonLinear, model.NonLinear_none)
+        pars = def_set_params(lmax=4000)
+        self.assertEqual(pars.max_eta_k, 90000)
+        pars = def_set_params(lmax=4000, lens_potential_accuracy=0)
+        self.assertEqual(pars.max_eta_k, (4000 + 200) * 2.5)
+        cosmomc_params = {
+            "H0": 67,
+            "omegabh2": 0.022,
+            "omegach2": 0.12,
+            "tau": 0.054,
+            "ns": 0.965,
+            "A": 2.1,
+        }
+        pars = camb.set_params_cosmomc(cosmomc_params)
+        self.assertEqual(pars.max_eta_k, 18000)
+        pars = camb.set_params_cosmomc(cosmomc_params, lens_potential_accuracy=None)
+        self.assertEqual(pars.max_eta_k, 72000)
+
+        from camb import check_accuracy
+
+        class FakeAccuracyParams:
+            DoLensing = True
+            max_l = 1000
+            lens_output_margin = 200
+            max_eta_k = 2500.0
+            NonLinear = model.NonLinear_none
+
+            def __init__(self):
+                self.set_for_lmax_calls = []
+
+            def set_for_lmax(self, lmax, **kwargs):
+                self.set_for_lmax_calls.append((lmax, kwargs))
+                self.lens_output_margin = kwargs.get("lens_output_margin", 200)
+                self.max_l = lmax + self.lens_output_margin
+                self.max_eta_k = kwargs.get("max_eta_k") or self.max_l * kwargs.get("k_eta_fac", 2.5)
+
+        fake = FakeAccuracyParams()
+        check_accuracy.apply_lensing_settings(fake, set_for_lmax=4000)
+        self.assertEqual(fake.set_for_lmax_calls[0][1]["lens_potential_accuracy"], 0.0)
+        self.assertFalse(fake.set_for_lmax_calls[0][1]["nonlinear"])
+        fake = FakeAccuracyParams()
+        check_accuracy.apply_lensing_settings(fake, lens_output_margin=300)
+        self.assertEqual(fake.set_for_lmax_calls[0][0], 800)
+        self.assertEqual(fake.max_l - fake.lens_output_margin, 800)
+        self.assertEqual(fake.set_for_lmax_calls[0][1]["lens_potential_accuracy"], 0.0)
+        self.assertEqual(fake.set_for_lmax_calls[0][1]["max_eta_k"], 2500.0)
+        fake = FakeAccuracyParams()
+        check_accuracy.apply_lensing_settings(fake, lens_potential_accuracy=8)
+        self.assertEqual(fake.set_for_lmax_calls[0][0], 800)
+        self.assertEqual(fake.set_for_lmax_calls[0][1]["lens_output_margin"], 200)
 
         from camb.sources import GaussianSourceWindow
 
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.SourceWindows = [GaussianSourceWindow(), GaussianSourceWindow(redshift=1)]
         self.assertEqual(pars.SourceWindows[1].redshift, 1)
         pars.SourceWindows[0].redshift = 2
@@ -107,12 +176,14 @@ class CambTest(unittest.TestCase):
                 "HMCode_A_baryon",
                 "HMCode_eta_baryon",
                 "HMCode_logT_AGN",
+                "HMCode_wiggle_max_fnu",
                 "cosmomc_theta",
                 "YHe",
                 "wa",
                 "cs2",
                 "H0",
                 "mnu",
+                "omnuh2_active",
                 "Alens",
                 "TCMB",
                 "ns",
@@ -129,13 +200,162 @@ class CambTest(unittest.TestCase):
         )
         params2 = camb.get_valid_numerical_params(dark_energy_model="AxionEffectiveFluid")
         self.assertEqual(params2.difference(params), {"fde_zc", "w_n", "zc", "theta_i"})
+        pars = def_set_params(
+            H0=67,
+            ombh2=0.022,
+            omch2=0.12,
+            dark_energy_model="AxionEffectiveFluid",
+            w_n=0.4,
+            fde_zc=0.05,
+            zc=4000,
+        )
+        self.assertIsInstance(pars.DarkEnergy, dark_energy.AxionEffectiveFluid)
+        self.assertEqual(pars.DarkEnergy.w_n, 0.4)
+        self.assertEqual(pars.DarkEnergy.fde_zc, 0.05)
+        self.assertEqual(pars.DarkEnergy.zc, 4000)
+
+    def testWriteIniRoundTrip(self):
+        script = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "fortran", "tests", "CAMB_test_files.py")
+        )
+        script_dir = os.path.dirname(script)
+        repo_root = os.path.abspath(os.path.join(script_dir, "..", ".."))
+        fortran_dir = os.path.join(repo_root, "fortran")
+        base_settings = os.path.join(repo_root, "inifiles", "params.ini")
+
+        with tempfile.TemporaryDirectory() as ini_dir:
+            subprocess.run(
+                [
+                    sys.executable,
+                    script,
+                    ini_dir,
+                    "--make_ini",
+                    "--no_run_test",
+                    "--base_settings",
+                    base_settings,
+                ],
+                check=True,
+                cwd=fortran_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            ini_files = sorted(
+                os.path.join(ini_dir, filename)
+                for filename in os.listdir(ini_dir)
+                if filename.endswith(".ini") and filename.startswith("params_")
+            )
+            self.assertTrue(ini_files)
+
+            cwd = os.getcwd()
+            os.chdir(fortran_dir)
+            # Several test ini files (accurate_BB, share_delta_neff with nu_mass_degeneracies, ...)
+            # intentionally trigger Fortran warnings on read; silence them to keep the test output clean.
+            prior_print_fortran_warnings = camb.config.print_fortran_warnings
+            camb.config.print_fortran_warnings = False
+            try:
+                for ini_file in ini_files:
+                    with self.subTest(ini=os.path.basename(ini_file)):
+                        pars = camb.read_ini(ini_file)
+                        written_ini = os.path.join(ini_dir, "written_" + os.path.basename(ini_file))
+                        camb.write_ini(pars, written_ini)
+                        self.assertTrue(os.path.exists(written_ini))
+            finally:
+                camb.config.print_fortran_warnings = prior_print_fortran_warnings
+                os.chdir(cwd)
+
+    def testWriteIniFromPythonParams(self):
+        pars = new_def_params()
+        pars.set_cosmology(H0=67, ombh2=0.0224, omch2=0.119, tau=0.054, mnu=0.06)
+        pars.set_dark_energy(w=-0.95, wa=0.15, dark_energy_model="ppf")
+        pars.InitPower.set_params(As=2.1e-9, ns=0.965, nrun=0.01, r=0.03, nt=0.0)
+        pars.set_matter_power(
+            redshifts=[0.0, 0.5, 1.0], kmax=2.0, accurate_massive_neutrino_transfers=True, silent=True
+        )
+        pars.set_for_lmax(2200, lens_potential_accuracy=1)
+        pars.WantTensors = True
+        pars.NonLinearModel.set_params(
+            halofit_version="mead2020_feedback", HMCode_logT_AGN=7.7, HMCode_wiggle_max_fnu=0.02
+        )
+        self.assertAlmostEqual(pars.NonLinearModel.HMCode_wiggle_max_fnu, 0.02)
+        pars.Alens = 0.95
+        pars.Accuracy.TimeStepBoost = 1.5
+        pars.Accuracy.LensingBoost = 1.2
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ini_file = os.path.join(temp_dir, "python_params.ini")
+            pars.write_ini(ini_file)
+            self.assertTrue(os.path.exists(ini_file))
+            lensing_method = camb.config.lensing_method
+            round_tripped = camb.read_ini(ini_file)
+            # an ini file without lensing_method must not change the global setting
+            self.assertEqual(camb.config.lensing_method, lensing_method)
+            self.assertAlmostEqual(round_tripped.NonLinearModel.HMCode_wiggle_max_fnu, 0.02)
+            self.assertAlmostEqual(round_tripped.Accuracy.TimeStepBoost, 1.5)
+            self.assertAlmostEqual(round_tripped.Accuracy.LensingBoost, 1.2)
+            vector_pars = pars.copy()
+            vector_pars.WantScalars = vector_pars.WantTensors = False
+            vector_pars.WantVectors = True
+            vector_ini = os.path.join(temp_dir, "vector_params.ini")
+            vector_pars.write_ini(vector_ini)
+            # vector_mode is not stored on CAMBparams (only as Fortran module state), so write_ini can only
+            # report the regular/magnetic mode last used in this process; check it reflects the default here
+            round_tripped_vector = camb.read_ini(vector_ini)
+            self.assertTrue(round_tripped_vector.WantVectors)
+
+            # original_filename should be the top-level file, not the last INCLUDEd one
+            os.mkdir(os.path.join(temp_dir, "sub"))
+            with open(os.path.join(temp_dir, "sub", "base.ini"), "w") as f:
+                f.write("a = 1\n")
+            main_ini = os.path.join(temp_dir, "main.ini")
+            with open(main_ini, "w") as f:
+                f.write("INCLUDE(sub/base.ini)\nb = 2\n")
+            ini = inifile.IniFile(main_ini)
+            self.assertEqual(ini.original_filename, main_ini)
+            self.assertEqual(ini.int("a"), 1)
+
+    def testIniThetaInput(self):
+        base_ini = os.path.join(os.path.dirname(__file__), "..", "..", "inifiles", "planck_2018.ini")
+        base = camb.read_ini(base_ini)
+        theta = camb.get_background(base).get_derived_params()["thetastar"] / 100
+
+        py_pars = camb.read_ini(base_ini)
+        py_pars.set_H0_for_theta(theta)
+
+        with open(base_ini, encoding="utf-8") as handle:
+            text = handle.read()
+
+        theta_text = text.replace("hubble         = 67.32117", f"thetastar= {theta:.12f}")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            theta_ini = os.path.join(temp_dir, "theta.ini")
+            with open(theta_ini, "w", encoding="utf-8") as handle:
+                handle.write(theta_text)
+
+            ini_pars = camb.read_ini(theta_ini)
+            ini_theta = camb.get_background(ini_pars).get_derived_params()["thetastar"] / 100
+            py_theta = camb.get_background(py_pars).get_derived_params()["thetastar"] / 100
+            self.assertAlmostEqual(ini_pars.H0, base.H0, places=4)
+            self.assertAlmostEqual(ini_pars.H0, py_pars.H0, delta=1e-3)
+            self.assertAlmostEqual(ini_theta, theta, places=7)
+            self.assertAlmostEqual(ini_theta, py_theta, places=7)
+
+            both_ini = os.path.join(temp_dir, "theta_and_hubble.ini")
+            with open(both_ini, "w", encoding="utf-8") as handle:
+                handle.write(theta_text + f"\nhubble         = {base.H0:.5f}\n")
+
+            with self.assertRaises(CAMBValueError):
+                camb.read_ini(both_ini)
 
     def testBackground(self):
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=68.5, ombh2=0.022, omch2=0.122, YHe=0.2453, mnu=0.07, omk=0)
         zre = camb.get_zre_from_tau(pars, 0.06)
         age = camb.get_age(pars)
         self.assertAlmostEqual(zre, 8.39, 2)
+        # tau small enough to switch off reionization should not return an unrelated stored redshift
+        self.assertEqual(camb.get_zre_from_tau(pars, 0.0), 0)
+        self.assertLess(camb.get_zre_from_tau(pars, 0.0005), camb.get_zre_from_tau(pars, 0.005))
         self.assertAlmostEqual(age, 13.65, 2)
 
         data = camb.CAMBdata()
@@ -148,6 +368,56 @@ class CambTest(unittest.TestCase):
         H = data.hubble_parameter(0.27)
         self.assertAlmostEqual(DA, bao[0][2], 3)
         self.assertAlmostEqual(H, bao[1][1], 3)
+        np.testing.assert_allclose(data.get_BAO([0.57, 0.27]), bao)
+
+        # plain lists and integer inputs are accepted like float arrays
+        np.testing.assert_allclose(
+            data.comoving_radial_distance([0.57, 0.27]), data.comoving_radial_distance(np.array([0.57, 0.27]))
+        )
+        self.assertAlmostEqual(data.get_background_densities(1)["tot"][0], data.get_background_densities(1.0)["tot"][0])
+        np.testing.assert_allclose(data.get_dark_energy_rho_w(np.array([1, 1]))[0], [1, 1])
+        self.assertEqual(data.get_background_redshift_evolution(10.0, "x_e", format="array").shape, (1, 1))
+        with self.assertRaises(camb.baseconfig.CAMBUnknownArgumentError):
+            camb.set_params(H0=67, **{"NotAField.AccuracyBoost": 1})
+        with self.assertRaises(ValueError):
+            pars.NonLinear = "not_a_mode"
+
+        # settings that previously stopped the whole process in Fortran now raise Python exceptions
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars, no_thermo=True).get_background_redshift_evolution([10.0])
+        with self.assertRaises(CAMBValueError):
+            pars.copy().set_matter_power(redshifts=[-0.5, 0])
+        for settings in (
+            {"min_l": 0},
+            {"WantVectors": True},  # with massive neutrinos
+            {"WantVectors": True, "omk": -0.05},
+            {"SourceWindows": [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", sigma=0.0)]},
+            {"omk": -0.05, "SourceWindows": [sources.GaussianSourceWindow(redshift=0.5, source_type="counts")]},
+        ):
+            bad = pars.copy()
+            for name, value in settings.items():
+                setattr(bad, name, value)
+            with self.assertRaises(CAMBError):
+                camb.get_results(bad)
+        with self.assertRaises(CAMBValueError):
+            pars.copy().set_initial_power_table([1e-1, 1e-4, 1e-2], [2e-9, 2e-9, 2e-9])
+        with self.assertRaises(CAMBValueError):
+            initialpower.SplinedInitialPower().set_scalar_log_regular(10, 1e-4, [2e-9] * 10)
+        with self.assertRaises(ValueError):
+            pars.copy().set_dark_energy_w_a(np.array([0.5, 0.1, 1.0]), np.array([-0.9, -0.9, -0.9]))
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars, no_thermo=True).get_time_evolution(0.1, [100.0])
+        with self.assertRaises(CAMBError):
+            data.get_time_evolution(-0.1, [100.0])
+        with self.assertRaises(CAMBError):
+            data.get_time_evolution(0.1, [data.tau0 * 2])
+        with self.assertRaises(TypeError):
+            pars.WantCls = "F"
+        np.testing.assert_allclose(data.get_Omega("cdm", [0, 1.0]), data.get_Omega("cdm", np.array([0, 1.0])))
+        chis = [1000.0, 2000.0]
+        np.testing.assert_allclose(
+            data.comoving_radial_distance(data.redshift_at_comoving_radial_distance(chis)), chis, rtol=1e-4
+        )
 
         age2 = data.physical_time(0)
         self.assertAlmostEqual(age, age2, 4)
@@ -175,26 +445,26 @@ class CambTest(unittest.TestCase):
 
         # Test BBN consistency, base_plikHM_TT_lowTEB best fit model
         pars.set_cosmology(H0=67.31, ombh2=0.022242, omch2=0.11977, mnu=0.06, omk=0)
-        self.assertAlmostEqual(pars.YHe, 0.2458, 5)
+        self.assertAlmostEqual(pars.YHe, 0.24560055, 5)
         data.calc_background(pars)
-        self.assertAlmostEqual(data.cosmomc_theta(), 0.0104090741, 7)
-        self.assertAlmostEqual(data.get_derived_params()["kd"], 0.14055, 4)
+        self.assertAlmostEqual(data.cosmomc_theta(), 0.0104090733, 7)
+        self.assertAlmostEqual(data.get_derived_params()["kd"], 0.14055499, 4)
 
         pars.set_cosmology(
             H0=67.31, ombh2=0.022242, omch2=0.11977, mnu=0.06, omk=0, bbn_predictor=bbn.BBN_table_interpolator()
         )
-        self.assertAlmostEqual(pars.YHe, 0.2458, 5)
+        self.assertAlmostEqual(pars.YHe, 0.24560055, 5)
         self.assertAlmostEqual(pars.get_Y_p(), bbn.BBN_table_interpolator().Y_p(0.022242, 0), 5)
 
         # test massive sterile models as in Planck papers
         pars.set_cosmology(H0=68.0, ombh2=0.022305, omch2=0.11873, mnu=0.06, nnu=3.073, omk=0, meffsterile=0.013)
         self.assertAlmostEqual(pars.omnuh2, 0.00078, 5)
-        self.assertAlmostEqual(pars.YHe, 0.246218, 5)
+        self.assertAlmostEqual(pars.YHe, 0.24601443, 5)
         self.assertAlmostEqual(pars.N_eff, 3.073, 4)
 
         data.calc_background(pars)
         self.assertAlmostEqual(data.get_derived_params()["age"], 13.773, 2)
-        self.assertAlmostEqual(data.cosmomc_theta(), 0.0104103, 6)
+        self.assertAlmostEqual(data.cosmomc_theta(), 0.0104102759, 6)
 
         # test dark energy
         pars.set_cosmology(H0=68.26, ombh2=0.022271, omch2=0.11914, mnu=0.06, omk=0)
@@ -213,21 +483,19 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(pars.H0, 67.537, 2)
         with self.assertRaises(CAMBParamRangeError):
             pars.set_cosmology(cosmomc_theta=0.0204085, ombh2=0.022271, omch2=0.11914, mnu=0.06, omk=0)
-        pars = camb.set_params(cosmomc_theta=0.0104077, ombh2=0.022, omch2=0.122, w=-0.95)
+        pars = def_set_params(cosmomc_theta=0.0104077, ombh2=0.022, omch2=0.122, w=-0.95)
         self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).cosmomc_theta(), 0.0104077, 7)
 
-        pars = camb.set_params(thetastar=0.010311, ombh2=0.022, omch2=0.122)
+        pars = def_set_params(thetastar=0.010311, ombh2=0.022, omch2=0.122)
         self.assertAlmostEqual(camb.get_background(pars).get_derived_params()["thetastar"] / 100, 0.010311, 7)
-        pars = camb.set_params(thetastar=0.010311, ombh2=0.022, omch2=0.122, omk=-0.05)
+        pars = def_set_params(thetastar=0.010311, ombh2=0.022, omch2=0.122, omk=-0.05)
         self.assertAlmostEqual(camb.get_background(pars).get_derived_params()["thetastar"] / 100, 0.010311, 7)
-        self.assertAlmostEqual(pars.H0, 49.70624, places=3)
+        self.assertAlmostEqual(pars.H0, 49.70523, places=3)
 
-        pars = camb.set_params(
-            cosmomc_theta=0.0104077, ombh2=0.022, omch2=0.122, w=-0.95, wa=0, dark_energy_model="ppf"
-        )
+        pars = def_set_params(cosmomc_theta=0.0104077, ombh2=0.022, omch2=0.122, w=-0.95, wa=0, dark_energy_model="ppf")
         self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).cosmomc_theta(), 0.0104077, 7)
 
-        pars = camb.set_params(
+        pars = def_set_params(
             cosmomc_theta=0.0104077,
             ombh2=0.022,
             omch2=0.122,
@@ -238,7 +506,7 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).cosmomc_theta(), 0.0104077, 7)
 
         with self.assertRaises(CAMBValueError):
-            camb.set_params(dark_energy_model="InitialPowerLaw")
+            def_set_params(dark_energy_model="InitialPowerLaw")
         data.calc_background(pars)
         h2 = (data.Params.H0 / 100) ** 2
         self.assertAlmostEqual(data.get_Omega("baryon"), data.Params.ombh2 / h2, 7)
@@ -265,13 +533,13 @@ class CambTest(unittest.TestCase):
             8,
         )
         redshifts = np.array([0.005, 0.01, 0.3, 0.9342, 4, 27, 321.5, 932, 1049, 1092, 2580, 1e4, 2.1e7])
-        self.assertTrue(
-            np.allclose(data.redshift_at_conformal_time(data.conformal_time(redshifts)), redshifts, rtol=1e-7)
+        np.testing.assert_allclose(
+            data.redshift_at_conformal_time(data.conformal_time(redshifts)), redshifts, rtol=1e-7
         )
         pars.set_dark_energy(w=-1.8)
         data.calc_background(pars)
-        self.assertTrue(
-            np.allclose(data.redshift_at_conformal_time(data.conformal_time(redshifts)), redshifts, rtol=1e-7)
+        np.testing.assert_allclose(
+            data.redshift_at_conformal_time(data.conformal_time(redshifts)), redshifts, rtol=1e-7
         )
         pars.set_cosmology(cosmomc_theta=0.0104085)
         data.calc_background(pars)
@@ -285,14 +553,14 @@ class CambTest(unittest.TestCase):
         self.assertEqual(pars.num_nu_massive, 3)
         self.assertEqual(pars.nu_mass_numbers[1], 1)
         self.assertEqual(pars.nu_mass_eigenstates, 2)
-        self.assertAlmostEqual(pars.nu_mass_fractions[0], 0.915197, places=4)
+        self.assertAlmostEqual(pars.nu_mass_fractions[0], 0.915040, places=4)
 
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=68.5, ombh2=0.022, omch2=0.122, YHe=0.2453, mnu=0.07, omk=0, zrei=zre)
         results = camb.get_background(pars)
         self.assertEqual(results.Params.Reion.redshift, zre)
 
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=68.5, ombh2=0.022, omch2=0.122, YHe=0.2453, mnu=0.07, omk=-0.05)
         data = camb.get_background(pars)
         delta2 = (
@@ -314,9 +582,245 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(d, data.conformal_time_a1_a2(0, 1))
         self.assertAlmostEqual(d, sum(data.conformal_time_a1_a2([0, 0.5], [0.5, 1])))
 
+    def testNuMassRoundTrip(self):
+        def physical_mass_sum(pars, data, eigenstates=None):
+            total = 0
+            for i in range(eigenstates if eigenstates is not None else pars.nu_mass_eigenstates):
+                temperature = (
+                    constants.k_B
+                    / constants.eV
+                    * (8 * data.grhor / data.grhog / 7) ** 0.25
+                    * pars.TCMB
+                    * (pars.nu_mass_degeneracies[i] / pars.nu_mass_numbers[i]) ** 0.25
+                )
+                total += pars.nu_mass_numbers[i] * temperature * data.nu_masses[i]
+            return total
+
+        # (hierarchy, num_massive_neutrinos, mnu, nnu, standard_neutrino_neff); the low mnu values
+        # exercise the low-mass series, direct-solve and perturbative branches of find_nu_mass_for_rho
+        cases = [
+            ("degenerate", 1, 0.01, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 2, 0.01, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 1, 1e-4, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 2, 1e-4, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 3, 1e-4, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 3, 1e-3, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 3, 3e-3, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 3, 0.01, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 3, 0.12, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 3, 5.0, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 1, 0.06, 2.0, constants.default_nnu),
+            ("normal", 3, 0.061, constants.default_nnu, constants.default_nnu),
+            ("normal", 3, 0.12, constants.default_nnu, constants.default_nnu),
+            ("normal", 3, 0.1, 3.0, constants.default_nnu),
+            ("inverted", 3, 0.101, constants.default_nnu, constants.default_nnu),
+            ("inverted", 3, 0.12, constants.default_nnu, constants.default_nnu),
+            ("degenerate", 1, 0.06, 3.046, 3.046),
+            ("normal", 3, 0.1, 3.2, 3.1),
+        ]
+        for hierarchy, num_massive, mnu, nnu, standard_neff in cases:
+            with self.subTest(hierarchy=hierarchy, num_massive=num_massive, mnu=mnu, nnu=nnu):
+                settings = {
+                    "H0": 67.5,
+                    "ombh2": 0.022,
+                    "omch2": 0.122,
+                    "neutrino_hierarchy": hierarchy,
+                    "num_massive_neutrinos": num_massive,
+                    "nnu": nnu,
+                    "standard_neutrino_neff": standard_neff,
+                }
+                pars = camb.set_params(mnu=mnu, **settings)
+                data = camb.get_background(pars, no_thermo=True)
+                # find_nu_mass_for_rho is least accurate at low mass, but absolute mass errors this
+                # far below 0.001 eV have no cosmological impact
+                self.assertAlmostEqual(physical_mass_sum(pars, data), mnu, delta=1e-5)
+                self.assertAlmostEqual(data.get_Omega("nu") * pars.h**2, pars.omnuh2, places=5)
+
+                # the massive eigenstates share the heating of num_nu_massive standard neutrinos
+                massive_neff = min(nnu, pars.num_nu_massive * standard_neff / 3)
+                self.assertAlmostEqual(sum(pars.nu_mass_degeneracies[: pars.nu_mass_eigenstates]), massive_neff)
+                self.assertAlmostEqual(pars.N_eff, nnu)
+
+                # setting the resulting omnuh2 directly must give the same heating, and for degenerate
+                # masses the same model. For normal/inverted it splits the hierarchy using the
+                # non-relativistic proxy, which near the minimum mass shifts the lightest eigenstate.
+                pars2 = camb.set_params(mnu=None, omnuh2_active=pars.omnuh2, **settings)
+                data2 = camb.get_background(pars2, no_thermo=True)
+                self.assertAlmostEqual(sum(pars2.nu_mass_degeneracies[: pars2.nu_mass_eigenstates]), massive_neff)
+                if hierarchy == "degenerate":
+                    np.testing.assert_allclose(
+                        data2.nu_masses[: pars2.nu_mass_eigenstates],
+                        data.nu_masses[: pars.nu_mass_eigenstates],
+                        rtol=1e-10,
+                    )
+
+        pars.set_cosmology(H0=67.5, mnu=0.06, nnu=3.2, meffsterile=0.1, neutrino_hierarchy="normal")
+        data = camb.get_background(pars, no_thermo=True)
+        self.assertAlmostEqual(physical_mass_sum(pars, data, pars.nu_mass_eigenstates - 1), 0.06, places=6)
+
+        pars.set_cosmology(H0=75, ombh2=0.021, omch2=0.09, mnu=None, omnuh2_active=0.0006)
+        data = camb.get_background(pars, no_thermo=True)
+        self.assertAlmostEqual(data.get_Omega("nu") * pars.h**2, 0.0006, places=5)
+
+    def testInvertedNuMassThreshold(self):
+        inverted_min = np.sqrt(2.46e-3) + np.sqrt(2.46e-3 + 7.54e-5)
+        for mnu in [inverted_min + 1.01e-4, 0.1001, 0.1002]:
+            pars = camb.set_params(H0=67.5, mnu=mnu, neutrino_hierarchy="inverted")
+            self.assertEqual(pars.num_nu_massive, 3)
+            self.assertEqual(pars.nu_mass_eigenstates, 2)
+            self.assertGreater(pars.nu_mass_fractions[1], 0)
+            self.assertAlmostEqual(sum(pars.nu_mass_fractions[:2]), 1)
+
+    def testRecfastRosenbrockAgreement(self):
+        redshifts = np.geomspace(1.0, 3001.0, 400) - 1.0
+
+        def make_pars(nz, use_rosenbrock=False, handoff=0.985):
+            pars = new_def_params()
+            pars.set_cosmology(H0=67.4, ombh2=0.02237, omch2=0.12, mnu=0.06, tau=0.054, YHe=0.2453)
+            pars.InitPower.set_params(As=2.1e-9, ns=0.965)
+            pars.Recomb.Nz = nz
+            pars.Recomb.use_rosenbrock = use_rosenbrock
+            pars.Recomb.rosenbrock_handoff_xH = handoff
+            pars.Recomb.rosenbrock_tol = 3e-4
+            return pars
+
+        for nz, handoff in [(2048, 0.976), (10000, 0.985)]:
+            with self.subTest(nz=nz, handoff=handoff):
+                base = camb.get_background(make_pars(nz))
+                ros = camb.get_background(make_pars(nz, use_rosenbrock=True, handoff=handoff))
+
+                base_hist = base.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
+                ros_hist = ros.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
+
+                xe_denom = np.maximum(np.maximum(np.abs(base_hist[:, 0]), np.abs(ros_hist[:, 0])), 1e-12)
+                tb_denom = np.maximum(np.maximum(np.abs(base_hist[:, 1]), np.abs(ros_hist[:, 1])), 1e-12)
+                xe_rel = (base_hist[:, 0] - ros_hist[:, 0]) / xe_denom
+                tb_rel = (base_hist[:, 1] - ros_hist[:, 1]) / tb_denom
+
+                base_derived = base.get_derived_params()
+                ros_derived = ros.get_derived_params()
+                theta_rel = abs(ros_derived["thetastar"] / base_derived["thetastar"] - 1.0)
+                zstar_rel = abs(ros_derived["zstar"] / base_derived["zstar"] - 1.0)
+
+                np.testing.assert_allclose(xe_rel, 0, atol=1e-3)
+                np.testing.assert_allclose(tb_rel, 0, atol=1e-6)
+                self.assertLess(theta_rel, 1e-6)
+                self.assertLess(zstar_rel, 1e-6)
+
+        nz = 2048
+        delta_z = 1.0e4 / nz
+        nodes = 1.0e4 - np.arange(1, nz + 1, dtype=np.float64) * delta_z
+        base_nodes = camb.get_background(make_pars(nz)).get_background_redshift_evolution(
+            nodes, vars=["x_e"], format="array"
+        )[:, 0]
+        snap_index = np.flatnonzero(base_nodes < 0.976)[0]
+        upper_x = base_nodes[snap_index - 1]
+        lower_x = base_nodes[snap_index]
+        handoff_a = lower_x + 0.25 * (upper_x - lower_x)
+        handoff_b = lower_x + 0.75 * (upper_x - lower_x)
+        ros_a = camb.get_background(make_pars(nz, use_rosenbrock=True, handoff=handoff_a))
+        ros_b = camb.get_background(make_pars(nz, use_rosenbrock=True, handoff=handoff_b))
+        hist_a = ros_a.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
+        hist_b = ros_b.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
+        np.testing.assert_allclose(hist_a, hist_b, rtol=0, atol=1e-15)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ini_path = os.path.join(temp_dir, "recfast_rosenbrock.ini")
+            make_pars(2048, use_rosenbrock=True, handoff=0.985).write_ini(ini_path)
+            roundtrip = camb.read_ini(ini_path)
+            self.assertTrue(roundtrip.Recomb.use_rosenbrock)
+            self.assertEqual(roundtrip.Recomb.Nz, 2048)
+            self.assertAlmostEqual(roundtrip.Recomb.rosenbrock_handoff_xH, 0.985)
+            self.assertAlmostEqual(roundtrip.Recomb.rosenbrock_tol, 3e-4)
+            self.assertAlmostEqual(roundtrip.Recomb.RECFAST_fudge, 1.125)
+
+            with open(ini_path) as ini_file:
+                ini_lines = ini_file.readlines()
+            self.assertTrue(any(line.startswith("RECFAST_H_fudge") for line in ini_lines))
+            self.assertFalse(any(line.startswith("RECFAST_fudge =") for line in ini_lines))
+
+            legacy_ini_path = os.path.join(temp_dir, "legacy_recfast_fudge.ini")
+            with open(legacy_ini_path, "w") as legacy_ini:
+                for line in ini_lines:
+                    if line.startswith("RECFAST_H_fudge"):
+                        legacy_ini.write("RECFAST_fudge = 1.14\n")
+                    else:
+                        legacy_ini.write(line)
+            legacy_roundtrip = camb.read_ini(legacy_ini_path)
+            self.assertAlmostEqual(legacy_roundtrip.Recomb.RECFAST_fudge, 1.125)
+
+    def testTCMBRecombinationConsistency(self):
+        default_tcmb = constants.COBE_CMBTemp
+        low_tcmb = 1.7
+        density_scale = (low_tcmb / default_tcmb) ** 3
+        default_redshifts = np.geomspace(801.0, 3001.0, 80) - 1.0
+        low_tcmb_redshifts = default_tcmb / low_tcmb * (1.0 + default_redshifts) - 1.0
+
+        def make_pars(TCMB, scale, recfast_approx_model):
+            pars = new_def_params()
+            pars.Recomb.set_params(recfast_approx_model=recfast_approx_model)
+            pars.set_cosmology(
+                H0=67.4,
+                ombh2=0.02237 * scale,
+                omch2=0.12 * scale,
+                mnu=0,
+                YHe=0.2453,
+                TCMB=TCMB,
+            )
+            pars.InitPower.set_params(As=2.1e-9, ns=0.965)
+            return pars
+
+        for recfast_approx_model in [recombination.recfast_planck, recombination.recfast_cosmorec]:
+            with self.subTest(recfast_approx_model=recfast_approx_model):
+                default = camb.get_background(make_pars(default_tcmb, 1.0, recfast_approx_model))
+                low_tcmb_model = camb.get_background(make_pars(low_tcmb, density_scale, recfast_approx_model))
+                default_xe = default.get_background_redshift_evolution(default_redshifts, vars=["x_e"], format="array")[
+                    :, 0
+                ]
+                low_tcmb_xe = low_tcmb_model.get_background_redshift_evolution(
+                    low_tcmb_redshifts, vars=["x_e"], format="array"
+                )[:, 0]
+
+                np.testing.assert_allclose(low_tcmb_xe, default_xe, rtol=5e-5, atol=0)
+
+    def testRecfastApproxModels(self):
+        self.assertEqual(recombination.recfast_default, recombination.recfast_cosmorec)
+        default_rec = recombination.Recfast()
+        default_expected = recombination.recfast_approx_model_params[recombination.recfast_cosmorec]
+        for name, value in default_expected.items():
+            self.assertAlmostEqual(getattr(default_rec, name), value)
+
+        rec = recombination.Recfast()
+        rec.set_params(recfast_approx_model=recombination.recfast_cosmorec)
+        expected = recombination.recfast_approx_model_params[recombination.recfast_cosmorec]
+        for name, value in expected.items():
+            self.assertAlmostEqual(getattr(rec, name), value)
+
+        rec.set_params(recfast_approx_model=recombination.recfast_hyrec)
+        rec.RECFAST_fudge_He = 0.85
+        rec.Nz = 4096
+        self.assertAlmostEqual(rec.RECFAST_fudge_He, 0.85)
+        self.assertAlmostEqual(
+            rec.AGauss1, recombination.recfast_approx_model_params[recombination.recfast_hyrec]["AGauss1"]
+        )
+        self.assertEqual(rec.Nz, 4096)
+
+        pars = def_set_params(recfast_approx_model=recombination.recfast_planck)
+        self.assertIsInstance(pars.Recomb, recombination.Recfast)
+        pars.Recomb.RECFAST_fudge_He = 0.851
+        self.assertAlmostEqual(pars.Recomb.RECFAST_fudge_He, 0.851)
+        self.assertAlmostEqual(
+            pars.Recomb.AGauss2, recombination.recfast_approx_model_params[recombination.recfast_planck]["AGauss2"]
+        )
+
+        with self.assertRaises(CAMBValueError):
+            recombination.Recfast().set_params(recfast_approx_model="not_a_fit")
+
     def testErrors(self):
         redshifts = np.logspace(-1, np.log10(1089))
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=redshifts, kmax=0.1)
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=redshifts, kmax=0.1, silent=True
+        )
 
         results = camb.get_background(pars)
         with self.assertRaises(CAMBError):
@@ -324,7 +828,9 @@ class CambTest(unittest.TestCase):
 
     def testEvolution(self):
         redshifts = [0.4, 31.5]
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=redshifts, kmax=0.1)
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=redshifts, kmax=0.1, silent=True
+        )
         pars.WantCls = False
 
         # check transfer function routines and evolution code agree
@@ -342,14 +848,63 @@ class CambTest(unittest.TestCase):
         ix = 1
         self.assertAlmostEqual(transfer_k2[ix] * kh[ix] ** 2 * (pars.H0 / 100) ** 2, ev[ix, 1, 0], 4)
 
+    def testEvolutionRunSettings(self):
+        # time evolution is of scalar modes, whatever modes the stored run wanted
+        pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, silent=True)
+        ks, times = [0.01, 0.1], [100.0, 1000.0, 10000.0]
+        ref = camb.get_background(pars).get_time_evolution(ks, times, ["delta_cdm", "delta_photon"])
+        pars_t = pars.copy()
+        pars_t.WantTensors = True
+        ev = camb.get_background(pars_t).get_time_evolution(ks, times, ["delta_cdm", "delta_photon"])
+        np.testing.assert_array_equal(ev, ref)
+
+        pars_k = pars.copy()
+        pars_k.WantCls = False
+        pars_k.set_matter_power(redshifts=[0.0], kmax=0.5)
+        ref = camb.get_results(pars_k).get_time_evolution(ks, times, ["delta_cdm"])
+        pars_k.WantScalars = False
+        results = camb.get_results(pars_k)
+        np.testing.assert_allclose(results.get_time_evolution(ks, times, ["delta_cdm"]), ref, rtol=1e-6)
+        self.assertFalse(results.Params.WantScalars)
+
+        # first output time before the thermal history table re-initialises it, also with source windows
+        pars_w = pars.copy()
+        pars_w.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", sigma=0.1)]
+        times = [1e-6, 200.0, 1000.0]
+        ref = camb.get_background(pars).get_time_evolution([10.0], times, ["delta_cdm"])
+        np.testing.assert_array_equal(camb.get_background(pars_w).get_time_evolution([10.0], times, ["delta_cdm"]), ref)
+
+    def testTransferOnlyEdgeCases(self):
+        pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, silent=True)
+        pars.WantCls = False
+        # kmax below the internal low-k node spacing
+        pars.set_matter_power(redshifts=[0.0], kmax=0.01)
+        _, _, pk = camb.get_results(pars).get_linear_matter_power_spectrum()
+        self.assertTrue(np.all(np.isfinite(pk)) and np.all(pk > 0))
+
+        # source windows are ignored (not used uninitialised) when no C_l are wanted
+        pars.set_matter_power(redshifts=[0.0], kmax=0.5)
+        ref = camb.get_results(pars).get_matter_transfer_data().transfer_data
+        zstar = camb.get_background(pars).get_derived_params()["zstar"]
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", sigma=0.1)]
+        np.testing.assert_array_equal(camb.get_results(pars).get_matter_transfer_data().transfer_data, ref)
+        self.assertEqual(camb.get_background(pars).get_derived_params()["zstar"], zstar)
+
+    def testCalcPowerSpectraOwnParams(self):
+        # results.Params is a view of the Fortran parameters, which are reset between the tensor and scalar passes
+        pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, r=0.1, lmax=600, silent=True)
+        results = camb.get_results(pars)
+        ref = results.get_cmb_power_spectra(CMB_unit="muK")["total"]
+        results.calc_power_spectra(results.Params)
+        np.testing.assert_allclose(results.get_cmb_power_spectra(CMB_unit="muK")["total"], ref, rtol=1e-10)
+        self.assertTrue(results.Params.WantScalars and results.Params.WantTensors)
+
     def testInstances(self):
-        pars = camb.set_params(
-            H0=69.1, ombh2=0.032, omch2=0.122, As=3e-9, ns=0.91, omk=0.013, redshifts=[0.0], kmax=0.5
-        )
+        pars = def_set_params(H0=69.1, ombh2=0.032, omch2=0.122, As=3e-9, ns=0.91, omk=0.013, redshifts=[0.0], kmax=0.5)
         data = camb.get_background(pars)
         res1 = data.angular_diameter_distance(0.7)
         drag1 = data.get_derived_params()["rdrag"]
-        pars2 = camb.set_params(H0=65, ombh2=0.022, omch2=0.122, As=3e-9, ns=0.91)
+        pars2 = def_set_params(H0=65, ombh2=0.022, omch2=0.122, As=3e-9, ns=0.91)
         data2 = camb.get_background(pars2)
         res2 = data2.angular_diameter_distance(1.7)
         drag2 = data2.get_derived_params()["rdrag"]
@@ -370,10 +925,10 @@ class CambTest(unittest.TestCase):
         del data3
         data4 = camb.get_results(pars2)
         cl4 = data4.get_lensed_scalar_cls(1000)
-        self.assertTrue(np.allclose(cl4, cl3))
+        np.testing.assert_allclose(cl4, cl3, atol=1e-20, rtol=1e-5)
 
     def testPowers(self):
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, mnu=0.07, omk=0)
         pars.set_dark_energy()  # re-set defaults
         pars.InitPower.set_params(ns=0.965, As=2e-9)
@@ -382,14 +937,14 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(pars.scalar_power(1), 1.801e-9, 4)
         self.assertAlmostEqual(pars.scalar_power([1, 1.5])[0], 1.801e-9, 4)
 
-        pars.set_matter_power(nonlinear=True)
+        pars.set_matter_power(nonlinear=True, silent=True)
         self.assertEqual(pars.NonLinear, model.NonLinear_pk)
         pars.set_matter_power(redshifts=[0.0, 0.17, 3.1], silent=True, nonlinear=False)
         data = camb.get_results(pars)
 
         kh, z, pk = data.get_matter_power_spectrum(1e-4, 1, 20)
 
-        kh2, z2, pk2 = data.get_linear_matter_power_spectrum()
+        _kh2, _z2, pk2 = data.get_linear_matter_power_spectrum()
 
         s8 = data.get_sigma8()
         self.assertAlmostEqual(s8[0], 0.24686, 3)
@@ -401,9 +956,9 @@ class CambTest(unittest.TestCase):
         pars.NonLinear = model.NonLinear_both
 
         data.calc_power_spectra(pars)
-        kh3, z3, pk3 = data.get_matter_power_spectrum(1e-4, 1, 20)
+        _kh3, _z3, pk3 = data.get_matter_power_spectrum(1e-4, 1, 20)
         self.assertAlmostEqual(pk[-1][-3], 51.924, 2)
-        self.assertAlmostEqual(pk3[-1][-3], 57.723, 2)
+        self.assertAlmostEqual(pk3[-1][-3], 57.734, 2)
         self.assertAlmostEqual(pk2[-2][-4], 56.454, 2)
         camb.set_feedback_level(0)
 
@@ -420,28 +975,24 @@ class CambTest(unittest.TestCase):
         pk_interp2 = PKnonlin2.P(z, kh)
         self.assertTrue(np.sum((pk_interp / pk_interp2 - 1) ** 2) < 0.005)
 
-        pars.NonLinearModel.set_params(halofit_version="mead")
-        _, _, pk = results.get_nonlinear_matter_power_spectrum(params=pars)
-        self.assertAlmostEqual(pk[0][160], 814.9, delta=0.5)
+        # The nonlinear matter grid can move when CMB source sampling changes; compare at a fixed physical k/h.
+        def pk_at_fixed_kh(halofit_version, kh_value=0.44223076105117803):
+            pars.NonLinearModel.set_params(halofit_version=halofit_version)
+            kh, _, pk = results.get_nonlinear_matter_power_spectrum(params=pars)
+            return np.exp(np.interp(np.log(kh_value), np.log(kh), np.log(pk[0])))
 
-        pars.NonLinearModel.set_params(halofit_version="mead2016")
-        _, _, pk = results.get_nonlinear_matter_power_spectrum(params=pars)
-        self.assertAlmostEqual(pk[0][160], 814.9, delta=0.5)
+        self.assertAlmostEqual(pk_at_fixed_kh("mead"), 814.9, delta=0.5)
 
-        pars.NonLinearModel.set_params(halofit_version="mead2015")
-        _, _, pk = results.get_nonlinear_matter_power_spectrum(params=pars)
-        self.assertAlmostEqual(pk[0][160], 791.3, delta=0.5)
+        self.assertAlmostEqual(pk_at_fixed_kh("mead2016"), 814.9, delta=0.5)
 
-        pars.NonLinearModel.set_params(halofit_version="mead2020")
-        _, _, pk = results.get_nonlinear_matter_power_spectrum(params=pars)
-        self.assertAlmostEqual(pk[0][160], 815.8, delta=0.5)
+        self.assertAlmostEqual(pk_at_fixed_kh("mead2015"), 791.3, delta=0.5)
 
-        pars.NonLinearModel.set_params(halofit_version="mead2020_feedback")
-        _, _, pk = results.get_nonlinear_matter_power_spectrum(params=pars)
-        self.assertAlmostEqual(pk[0][160], 799.0, delta=0.5)
+        self.assertAlmostEqual(pk_at_fixed_kh("mead2020"), 815.8, delta=0.5)
+
+        self.assertAlmostEqual(pk_at_fixed_kh("mead2020_feedback"), 799.0, delta=0.5)
 
         lmax = 4000
-        pars.set_for_lmax(lmax)
+        pars.set_for_lmax(lmax, lens_potential_accuracy=0)
         cls = data.get_cmb_power_spectra(pars)
         data.get_total_cls(2000)
         cls_unlensed = data.get_unlensed_scalar_cls(2500)
@@ -450,32 +1001,81 @@ class CambTest(unittest.TestCase):
         data.get_lens_potential_cls(2000)
 
         cls_lensed2 = data.get_lensed_cls_with_spectrum(data.get_lens_potential_cls()[:, 0], lmax=3000)
-        np.testing.assert_allclose(cls_lensed2[2:, :], cls_lensed[2:, :], rtol=1e-4)
+        np.testing.assert_allclose(cls_lensed2[2:, :], cls_lensed[2:, :], rtol=1e-4, atol=1e-18)
         cls_lensed2 = data.get_partially_lensed_cls(1, lmax=3000)
-        np.testing.assert_allclose(cls_lensed2[2:, :], cls_lensed[2:, :], rtol=1e-4)
+        np.testing.assert_allclose(cls_lensed2[2:, :], cls_lensed[2:, :], rtol=1e-4, atol=1e-18)
         cls_lensed2 = data.get_partially_lensed_cls(0, lmax=2500)
-        np.testing.assert_allclose(cls_lensed2[2:, :], cls_unlensed[2:, :], rtol=1e-4)
+        np.testing.assert_allclose(cls_lensed2[2:, :], cls_unlensed[2:, :], rtol=1e-4, atol=1e-18)
 
-        # check lensed CL against python; will only agree well for high lmax as python has no extrapolation template
-        cls_lensed2 = correlations.lensed_cls(cls["unlensed_scalar"], cls["lens_potential"][:, 0], delta_cls=False)
-        np.testing.assert_allclose(cls_lensed2[2:2000, 2], cls_lensed[2:2000, 2], rtol=1e-3)
-        np.testing.assert_allclose(cls_lensed2[2:2000, 1], cls_lensed[2:2000, 1], rtol=1e-3)
-        np.testing.assert_allclose(cls_lensed2[2:2000, 0], cls_lensed[2:2000, 0], rtol=1e-3)
+        full_method = camb.lensing_method_curv_corr_full
+
+        # Check lensed CL against python, including the same high-L template extension
+        # used by the full Fortran curved-sky path.
+        unlensed_scalar = data.get_unlensed_scalar_cls(data.Params.max_l)
+        clpp = data.get_lens_potential_cls(data.Params.max_l)[:, 0]
+        lens_lmax = data.Params.max_l - data.Params.lens_output_margin + 50 + 750
+        if camb.config.AccuracyTarget > 0:
+            boost = data.Params.Accuracy.AccuracyBoost * data.Params.Accuracy.LensingBoost
+            lens_lmax = (
+                data.Params.max_l
+                - data.Params.lens_output_margin
+                + 50
+                + max(750, int(np.ceil((0.45 * (data.Params.max_l - data.Params.lens_output_margin) + 400) * boost)))
+            )
+        lens_lmax = min(8000, lens_lmax)
+        cls_lensed2 = correlations.lensed_cls(
+            unlensed_scalar,
+            clpp,
+            lmax=lens_lmax,
+            lmax_lensed=3000,
+            delta_cls=False,
+            use_lensing_template=True,
+            low_l_ee_taper=True,  # the Fortran short-range (AccurateBB=F) path tapers the kernel
+        )
+        cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=3000, lensing_method=full_method)
+        np.testing.assert_allclose(cls_lensed2[2:3000, 2], cls_lensed_full[2:3000, 2], rtol=1e-6, atol=1e-18)
+        np.testing.assert_allclose(cls_lensed2[2:3000, 1], cls_lensed_full[2:3000, 1], rtol=1e-6, atol=1e-18)
+        np.testing.assert_allclose(cls_lensed2[2:3000, 0], cls_lensed_full[2:3000, 0], rtol=1e-6, atol=1e-18)
         self.assertTrue(
             np.all(
                 np.abs(
-                    (cls_lensed2[2:3000, 3] - cls_lensed[2:3000, 3])
+                    (cls_lensed2[2:3000, 3] - cls_lensed_full[2:3000, 3])
                     / np.sqrt(cls_lensed2[2:3000, 0] * cls_lensed2[2:3000, 1])
                 )
-                < 1e-4
+                < 1e-8
             )
         )
+
+        optimized_method = camb.lensing_method_optimized
+        pars = new_def_params()
+        pars.set_cosmology(H0=67)
+        pars.set_for_lmax(2500, lens_potential_accuracy=1)
+        pars.Accuracy.AccurateBB = True
+        data = camb.get_results(pars)
+        clpp = data.get_lens_potential_cls()[:, 0]
+        cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
+        cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
+        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
+
+        pars = new_def_params()
+        pars.set_cosmology(H0=67)
+        pars.set_for_lmax(2500, lens_potential_accuracy=1)
+        pars.Accuracy.AccurateBB = False
+        data = camb.get_results(pars)
+        clpp = data.get_lens_potential_cls()[:, 0]
+        original_method = camb.config.lensing_method
+        cls_lensed_curv = data.get_lensed_cls_with_spectrum(
+            clpp, lmax=2500, lensing_method=camb.lensing_method_curv_corr
+        )
+        cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
+        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_curv[2:, :], rtol=1e-7)
+        self.assertEqual(camb.config.lensing_method, original_method)
 
         corr, xvals, weights = correlations.gauss_legendre_correlation(cls["lensed_scalar"])
         clout = correlations.corr2cl(corr, xvals, weights, 2500)
         self.assertTrue(np.all(np.abs(clout[2:2300, 2] / cls["lensed_scalar"][2:2300, 2] - 1) < 1e-3))
 
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=78, YHe=0.22)
         pars.set_for_lmax(2000, lens_potential_accuracy=1)
         pars.WantTensors = True
@@ -488,10 +1088,10 @@ class CambTest(unittest.TestCase):
             inflation_params.set_params(ns=0.96, r=r, nt=0)
             results.power_spectra_from_transfer(inflation_params, silent=True)
             cls += [results.get_total_cls(CMB_unit="muK")]
-        self.assertTrue(np.allclose((cls[1] - cls[0])[2:300, 2] * 2, (cls[2] - cls[0])[2:300, 2], rtol=1e-3))
+        np.testing.assert_allclose((cls[1] - cls[0])[2:300, 2] * 2, (cls[2] - cls[0])[2:300, 2], rtol=1e-3)
 
         # Check generating tensors and scalars together
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=67)
         lmax = 2000
         pars.set_for_lmax(lmax, lens_potential_accuracy=1)
@@ -511,14 +1111,14 @@ class CambTest(unittest.TestCase):
         results.power_spectra_from_transfer(inflation_params, silent=True)
         cl3 = results.get_lensed_scalar_cls(lmax, CMB_unit="muK")
         ctensor3 = results.get_tensor_cls(lmax, CMB_unit="muK")
-        self.assertTrue(np.allclose(ctensor2, ctensor3 * 2, rtol=1e-4))
-        self.assertTrue(np.allclose(cl1, cl2, rtol=1e-4))
+        np.testing.assert_allclose(ctensor2, ctensor3 * 2, rtol=1e-4)
+        np.testing.assert_allclose(cl1, cl2, rtol=1e-4)
         # These are identical because all scalar spectra were identical (non-linear corrections change it  otherwise)
-        self.assertTrue(np.allclose(cl1, cl3, rtol=1e-4))
+        np.testing.assert_allclose(cl1, cl3, rtol=1e-4)
 
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, mnu=0.07, omk=0)
-        pars.set_for_lmax(2500)
+        pars.set_for_lmax(2500, lens_potential_accuracy=0)
         pars.min_l = 2
         res = camb.get_results(pars)
         cls = res.get_lensed_scalar_cls(2000)
@@ -526,11 +1126,13 @@ class CambTest(unittest.TestCase):
         res = camb.get_results(pars)
         cls2 = res.get_lensed_scalar_cls(2000)
         np.testing.assert_allclose(cls[2:, 0:2], cls2[2:, 0:2], rtol=1e-4)
-        self.assertAlmostEqual(cls2[1, 0], 1.30388e-10, places=13)
+        np.testing.assert_allclose(cls2[1, 0], 1.303942e-10, rtol=3e-3)
         self.assertAlmostEqual(cls[1, 0], 0)
 
     def testSave(self):
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=[0.4, 31.5], kmax=0.1)
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=[0.4, 31.5], kmax=0.1, silent=True
+        )
         pars.set_dark_energy(w=-0.7, wa=0.2, dark_energy_model="ppf")
         from camb.sources import GaussianSourceWindow
 
@@ -547,7 +1149,7 @@ class CambTest(unittest.TestCase):
             repr(pars2)
 
     def testSigmaR(self):
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, mnu=0.07, omk=0)
         pars.InitPower.set_params(ns=0.965, As=2e-9)
         pars.set_matter_power(nonlinear=False)
@@ -559,7 +1161,7 @@ class CambTest(unittest.TestCase):
         pars.set_matter_power(nonlinear=False, k_per_logint=0, kmax=2)
 
         results = camb.get_results(pars)
-        P, z, k = results.get_matter_power_interpolator(
+        P, _z, k = results.get_matter_power_interpolator(
             nonlinear=False, hubble_units=False, k_hunit=False, return_z_k=True, extrap_kmax=100, silent=True
         )
         truth = 0.800679  # from high kmax, high accuracy boost
@@ -584,15 +1186,15 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(py_sigma2, truth, places=3)
         self.assertTrue(abs(results.get_sigmaR(8)[-1] / truth - 1) < 1e-4)
         self.assertTrue(abs(results.get_sigmaR(np.array([8]), z_indices=-1)[-1] / truth - 1) < 1e-4)
-        pars.set_matter_power(nonlinear=False, k_per_logint=0, kmax=1.2, redshifts=np.arange(0, 10, 2))
+        pars.set_matter_power(nonlinear=False, k_per_logint=0, kmax=1.2, redshifts=np.arange(0, 10, 2), silent=True)
         results = camb.get_results(pars)
         sigmas = results.get_sigmaR(np.arange(1, 20, 1), hubble_units=False, z_indices=None)
         pars.Accuracy.AccuracyBoost = 2
         results = camb.get_results(pars)
         sigmas2 = results.get_sigmaR(np.arange(1, 20, 1), hubble_units=False, z_indices=None)
-        self.assertTrue(np.all(np.abs(sigmas / sigmas2 - 1) < 1e-3))
+        np.testing.assert_allclose(sigmas, sigmas2, rtol=1e-3)
         pars.Accuracy.AccuracyBoost = 1
-        pars.set_matter_power(nonlinear=False, k_per_logint=100, kmax=10, redshifts=np.arange(0, 10, 2))
+        pars.set_matter_power(nonlinear=False, k_per_logint=100, kmax=10, redshifts=np.arange(0, 10, 2), silent=True)
         results = camb.get_results(pars)
         sigmas2 = results.get_sigmaR(np.arange(1, 20, 1), hubble_units=False, z_indices=None)
         self.assertAlmostEqual(sigmas2[4, 2], 1.77346, places=3)
@@ -602,11 +1204,11 @@ class CambTest(unittest.TestCase):
     def testTimeTransfers(self):
         from camb import initialpower
 
-        pars = camb.set_params(H0=69, YHe=0.22, lmax=2000, lens_potential_accuracy=1, ns=0.96, As=2.5e-9)
+        pars = def_set_params(H0=69, YHe=0.22, lmax=2000, lens_potential_accuracy=1, ns=0.96, As=2.5e-9)
         results1 = camb.get_results(pars)
         cl1 = results1.get_total_cls()
 
-        pars = camb.set_params(H0=69, YHe=0.22, lmax=2000, lens_potential_accuracy=1)
+        pars = def_set_params(H0=69, YHe=0.22, lmax=2000, lens_potential_accuracy=1)
         results = camb.get_transfer_functions(pars, only_time_sources=True)
         inflation_params = initialpower.InitialPowerLaw()
         inflation_params.set_params(ns=0.96, As=2.5e-9)
@@ -620,7 +1222,7 @@ class CambTest(unittest.TestCase):
         cl2 = results.get_total_cls()
         np.testing.assert_allclose(cl1, cl2, rtol=1e-4)
 
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=78, YHe=0.22)
         pars.set_for_lmax(2000, lens_potential_accuracy=1)
         pars.WantTensors = True
@@ -631,10 +1233,10 @@ class CambTest(unittest.TestCase):
             inflation_params.set_params(ns=0.96, r=r, nt=0)
             results.power_spectra_from_transfer(inflation_params)
             cls += [results.get_total_cls(CMB_unit="muK")]
-        self.assertTrue(np.allclose((cls[1] - cls[0])[2:300, 2] * 2, (cls[2] - cls[0])[2:300, 2], rtol=1e-3))
+        np.testing.assert_allclose((cls[1] - cls[0])[2:300, 2] * 2, (cls[2] - cls[0])[2:300, 2], rtol=1e-3)
 
     def testDarkEnergy(self):
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=71)
         pars.InitPower.set_params(ns=0.965, r=0)
         for m in ["fluid", "ppf"]:
@@ -646,12 +1248,15 @@ class CambTest(unittest.TestCase):
             pars2.set_dark_energy_w_a(a, w, dark_energy_model=m)
             C2 = camb.get_results(pars2).get_cmb_power_spectra()
             for f in ["lens_potential", "lensed_scalar"]:
-                self.assertTrue(np.allclose(C1[f][2:, 0], C2[f][2:, 0]))
+                np.testing.assert_allclose(C1[f][2:, 0], C2[f][2:, 0], rtol=1e-4, atol=5e-14)
             pars3 = pars2.copy()
             self.assertAlmostEqual(-0.7, pars3.DarkEnergy.w)
+        a = np.logspace(-5, 0, 200)
+        with self.assertLogs("camb.dark_energy", level="WARNING"):
+            dark_energy.DarkEnergyFluid().set_w_a_table(a, -1 + 1e-7 + 0.5 * (0.5 - a) ** 2)
 
     def testInitialPower(self):
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=67)
         import ctypes
 
@@ -664,7 +1269,7 @@ class CambTest(unittest.TestCase):
         self.assertEqual(P.As, As)
         self.assertEqual(P2.contents.As, As)
 
-        pars2 = camb.CAMBparams()
+        pars2 = new_def_params()
         pars2.set_cosmology(H0=67)
         pars2.InitPower.set_params(As=1.7e-9, ns=ns)
         self.assertEqual(pars2.InitPower.As, 1.7e-9)
@@ -701,7 +1306,7 @@ class CambTest(unittest.TestCase):
         pars.InitPower.set_params(As=As, ns=ns)
         results2 = camb.get_results(pars)
         cl2 = results2.get_lensed_scalar_cls(CMB_unit="muK")
-        self.assertTrue(np.allclose(cl, cl2, rtol=1e-4))
+        np.testing.assert_allclose(cl, cl2, rtol=1e-4)
         P = camb.InitialPowerLaw(As=2.1e-9, ns=0.9)
         pars2.set_initial_power(P)
         pars.InitPower.set_params(As=2.1e-9, ns=0.9)
@@ -718,9 +1323,9 @@ class CambTest(unittest.TestCase):
     def testSources(self):
         from camb.sources import GaussianSourceWindow, SplinedSourceWindow
 
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=64, mnu=0)
-        pars.set_for_lmax(1200)
+        pars.set_for_lmax(1200, lens_potential_accuracy=0)
         pars.Want_CMB = False
         pars.SourceWindows = [
             GaussianSourceWindow(redshift=0.17, source_type="counts", bias=1.2, sigma=0.04, dlog10Ndm=-0.2),
@@ -743,109 +1348,31 @@ class CambTest(unittest.TestCase):
             pars.SourceWindows[0] = window
             results = camb.get_results(pars)
             cls2 = results.get_source_cls_dict()
-            self.assertTrue(np.allclose(cls2["W1xW1"][2:1200], cls["W1xW1"][2:1200], rtol=1e-3))
+            np.testing.assert_allclose(cls2["W1xW1"][2:1200], cls["W1xW1"][2:1200], rtol=1e-3)
 
         pars.SourceWindows = [GaussianSourceWindow(redshift=1089, source_type="lensing", sigma=30)]
         results = camb.get_results(pars)
         cls = results.get_source_cls_dict()
         PP = cls["PxP"]
         ls = np.arange(0, PP.shape[0])
-        self.assertTrue(np.allclose(PP / 4 * (ls * (ls + 1)), cls["W1xW1"], rtol=1e-3))
-        self.assertTrue(np.allclose(PP / 2 * np.sqrt(ls * (ls + 1)), cls["PxW1"], rtol=1e-3))
+        np.testing.assert_allclose(PP / 4 * (ls * (ls + 1)), cls["W1xW1"], rtol=1e-3, atol=1e-10)
+        np.testing.assert_allclose(PP / 2 * np.sqrt(ls * (ls + 1)), cls["PxW1"], rtol=1e-3, atol=1e-10)
         # test something sharp with redshift distortions (tricky..)
         from scipy import signal
 
         zs = np.arange(1.9689, 2.1057, (2.1057 - 1.9689) / 2000)
         W = signal.windows.tukey(len(zs), alpha=0.1)
-        pars = camb.CAMBparams()
+        pars = new_def_params()
         pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122)
         pars.InitPower.set_params(As=2e-9, ns=0.965)
-        pars.set_for_lmax(4000)
+        pars.set_for_lmax(4000, lens_potential_accuracy=0)
         pars.SourceWindows = [SplinedSourceWindow(z=zs, W=W, source_type="counts")]
         pars.SourceTerms.counts_redshift = True
         results = camb.get_results(pars)
         cls = results.get_source_cls_dict()
         self.assertAlmostEqual(np.sum(cls["PxW1"][10:3000:20]), 0.00020001, places=5)
-        self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26413, places=3)
+        self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
-
-    def testSymbolic(self):
-        if fast:
-            return
-        import camb.symbolic as s
-
-        monopole_source, ISW, doppler, quadrupole_source = s.get_scalar_temperature_sources()
-        temp_source = monopole_source + ISW + doppler + quadrupole_source
-
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, omk=0.1)
-        data = camb.get_background(pars)
-        tau = np.linspace(1, 1200, 300)
-        ks = [0.001, 0.05, 1]
-        monopole2 = s.make_frame_invariant(s.newtonian_gauge(monopole_source), "Newtonian")
-        Delta_c_N = s.make_frame_invariant(s.Delta_c, "Newtonian")
-        Delta_c_N2 = s.make_frame_invariant(s.synchronous_gauge(Delta_c_N), "CDM")
-        ev = data.get_time_evolution(
-            ks,
-            tau,
-            ["delta_photon", s.Delta_g, Delta_c_N, Delta_c_N2, monopole_source, monopole2, temp_source, "T_source"],
-        )
-        self.assertTrue(np.allclose(ev[:, :, 0], ev[:, :, 1]))
-        self.assertTrue(np.allclose(ev[:, :, 2], ev[:, :, 3]))
-        self.assertTrue(np.allclose(ev[:, :, 4], ev[:, :, 5]))
-        self.assertTrue(np.allclose(ev[:, :, 6], ev[:, :, 7]))
-
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95)
-        pars.set_accuracy(lSampleBoost=2)
-        try:
-            pars.set_custom_scalar_sources(
-                [monopole_source + ISW + doppler + quadrupole_source, s.scalar_E_source],
-                source_names=["T2", "E2"],
-                source_ell_scales={"E2": 2},
-            )
-            data = camb.get_results(pars)
-            dic = data.get_cmb_unlensed_scalar_array_dict(CMB_unit="muK")
-            self.assertTrue(np.all(np.abs(dic["T2xT2"][2:2000] / dic["TxT"][2:2000] - 1) < 1e-3))
-            self.assertTrue(np.all(np.abs(dic["TxT2"][2:2000] / dic["TxT"][2:2000] - 1) < 1e-3))
-            # default interpolation errors much worse for E
-            self.assertTrue(np.all(np.abs(dic["E2xE2"][10:2000] / dic["ExE"][10:2000] - 1) < 2e-3))
-            self.assertTrue(np.all(np.abs(dic["E2xE"][10:2000] / dic["ExE"][10:2000] - 1) < 2e-3))
-            dic1 = data.get_cmb_power_spectra(CMB_unit="muK")
-            self.assertTrue(np.allclose(dic1["unlensed_scalar"][2:2000, 1], dic["ExE"][2:2000]))
-        finally:
-            pars.set_accuracy(lSampleBoost=1)
-
-        s.internal_consistency_checks()
-
-    def test_mathutils(self):
-        from camb.mathutils import chi_squared, pcl_coupling_matrix, scalar_coupling_matrix, threej_coupling
-
-        cinv = np.linalg.inv(np.array([[1.2, 3], [3, 18.2]]))
-        vec = np.array([0.5, 5.0])
-        self.assertAlmostEqual(chi_squared(cinv, vec), cinv.dot(vec).dot(vec))
-        W = np.zeros(100)
-        W[0] = 1
-        lmax = len(W)
-        Xi = threej_coupling(W, lmax)
-        np.testing.assert_allclose(np.diag(Xi) * (2 * np.arange(lmax + 1) + 1), np.ones(lmax + 1))
-        Xis = threej_coupling(W, lmax, pol=True)
-        np.testing.assert_allclose(np.diag(Xis[0]) * (2 * np.arange(lmax + 1) + 1), np.ones(lmax + 1))
-        P = W * 4 * np.pi
-        M = scalar_coupling_matrix(P, lmax)
-        np.testing.assert_allclose(M, np.eye(lmax + 1))
-        M = pcl_coupling_matrix(P, lmax)
-        np.testing.assert_allclose(M, np.eye(lmax + 1))
-
-    def test_extra_EmissionAnglePostBorn(self):
-        if fast:
-            return
-        from camb import emission_angle, postborn
-
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, tau=0.055)
-        BB = emission_angle.get_emission_delay_BB(pars, lmax=3500)
-        self.assertAlmostEqual(BB(80) * 2 * np.pi / 80 / 81.0, 1.1e-10, delta=1e-11)  # type: ignore
-
-        Bom = postborn.get_field_rotation_BB(pars, lmax=3500)
-        self.assertAlmostEqual(Bom(100) * 2 * np.pi / 100 / 101.0, 1.65e-11, delta=1e-12)  # type: ignore
 
     def test_memory(self):
         if platform.system() != "Windows":
@@ -854,7 +1381,7 @@ class CambTest(unittest.TestCase):
 
             last_usage = -1
             for i in range(3):
-                pars = camb.CAMBparams()
+                pars = new_def_params()
                 pars.set_cosmology(H0=70, ombh2=0.022, omch2=0.12, mnu=0.06, omk=0, tau=0.17)
                 results = camb.get_results(pars)
                 del pars, results
@@ -862,7 +1389,7 @@ class CambTest(unittest.TestCase):
                 usage = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
                 if 0 < last_usage != usage:
                     print(f"Memory usage: {usage:2.2f} KB vs {last_usage:2.2f} KB")
-                    raise Exception("Apparent memory leak")
+                    raise RuntimeError("Apparent memory leak")
                 last_usage = usage
 
         camb.free_global_memory()
@@ -870,7 +1397,7 @@ class CambTest(unittest.TestCase):
     def test_quintessence(self):
         n = 3
         # set zc and fde_zc
-        pars = camb.set_params(
+        pars = def_set_params(
             ombh2=0.022,
             omch2=0.122,
             thetastar=0.01044341764253,
@@ -886,3 +1413,9 @@ class CambTest(unittest.TestCase):
         camb.get_background(pars)
         results = camb.get_results(pars)
         self.assertAlmostEqual(results.get_derived_params()["thetastar"], 1.044341764253, delta=1e-5)
+
+        # zc before the start of the background integration cannot be solved for (previously hung or crashed)
+        with self.assertRaises(CAMBError):
+            camb.get_background(
+                def_set_params(H0=67, dark_energy_model="EarlyQuintessence", n=n, zc=1e7, fde_zc=0.05, theta_i=0.5)
+            )

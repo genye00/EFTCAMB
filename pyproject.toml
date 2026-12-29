@@ -1,12 +1,10 @@
 [build-system]
-requires = ["setuptools>=77", "packaging>=24.2", "wheel"]
+requires = ["setuptools>=77", "packaging>=24.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "camb"
-authors = [
-    { name = "Antony Lewis" },
-]
+authors = [{ name = "Antony Lewis" }]
 description = "Code for Anisotropies in the Microwave Background"
 keywords = ['cosmology', 'CAMB', 'CMB']
 readme = "docs/README_pypi.rst"
@@ -25,14 +23,20 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
-dependencies = [
-    "numpy>=1.22", "scipy>=1.0", "sympy>=1.0", "packaging>=24.2"
-]
+dependencies = ["numpy>=1.22", "scipy>=1.0", "sympy>=1.0", "packaging>=24.2"]
 
 [project.optional-dependencies]
-docs = ["sphinx>=4.0", "sphinx_rtd_theme>=1.0", "sphinxcontrib-jquery", "sphinx_markdown_builder", "jupytext"]
-dev = ["ruff>=0.11.0", "pre-commit>=3.0.0"]
+docs = [
+    "sphinx>=4.0",
+    "sphinx_rtd_theme>=1.0",
+    "sphinxcontrib-jquery",
+    "sphinxcontrib-programoutput",
+    "sphinx_markdown_builder",
+    "jupytext",
+]
+dev = ["ruff>=0.11.0", "pre-commit>=3.0.0", "forformat>=0.1.3"]
 
 [project.scripts]
 camb = "camb._command_line:run_command_line"
@@ -53,11 +57,14 @@ target-version = "py310"
 
 [tool.ruff.lint]
 extend-select = ["I"]
+ignore = ["EXE002"]
+preview = false
 
 [tool.ruff.lint.per-file-ignores]
 "camb/__init__.py" = ["F401", "E402"]
+"camb/camb.py" = ["PLC0414"]
 "camb/emission_angle.py" = ["E741"]
-"fortran/tests/CAMB_test_files.py" = ["E731"]
+"fortran/tests/CAMB_test_files.py" = ["E731", "SIM115"]
 "**/*.ipynb" = ["F405", "E501", "F403", "E402"]
 
 [tool.ruff.format]
@@ -67,8 +74,53 @@ line-ending = "auto"
 skip-magic-trailing-comma = false
 docstring-code-format = true
 
+[tool.forformat]
+mode = "full"
+indent = 4
+line_length = 120
+indent_module = 0
+indent_procedure = 0
+start_indent = 4
+indent-contains = "restart"
+indent_select = 4
+indent_case = 4
+indent_interface = 0
+indent_continuation = 4
+openmp = 0
+# EFTCAMB MOD START: keep the () that BIND(C) requires (02_error_handler.f90);
+# forformat 0.1.4 strips it otherwise and breaks the build.
+strip-empty-args = false
+# EFTCAMB own Fortran sources are not reformatted: forformat 0.1.4 rewrites the Doxygen
+# comment markers !> and !< as ! > and ! <, which Doxygen (eftcamb_doc) does not recognize.
+extend-exclude = ["fortran/eftcamb/**", "fortran/eftcamb_apps/**"]
+# EFTCAMB MOD END
+
 [tool.flake8]
 select = [
-    "E713", "E704", "E703", "E714", "E741", "E10", "E11", "E20", "E22", "E23", "E25", "E27",
-    "E301", "E302", "E304", "E9", "F405", "F406", "F5", "F6", "F7", "F8", "W1", "W2", "W3", "W6"
+    "E713",
+    "E704",
+    "E703",
+    "E714",
+    "E741",
+    "E10",
+    "E11",
+    "E20",
+    "E22",
+    "E23",
+    "E25",
+    "E27",
+    "E301",
+    "E302",
+    "E304",
+    "E9",
+    "F405",
+    "F406",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "W1",
+    "W2",
+    "W3",
+    "W6",
 ]

@@ -1,4 +1,4 @@
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 !
 ! This file is part of EFTCAMB.
 !
@@ -11,36 +11,44 @@
 ! The full text of the license can be found in the file eftcamb/LICENSE at
 ! the top level of the EFTCAMB distribution.
 !
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 
 !> @file 01_EFT_def.f90
 !! This file contains the EFTCAMB compile time options.
 
 
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------
 !> This module contains the definitions of all the EFTCAMB compile time flags.
 
 !> @author Bin Hu, Marco Raveri, Simone Peirone
 
-module EFT_def
+    module EFT_def
 
-    use Precision
+    use precision
 
     implicit none
 
     ! EFT compile time flags:
-    character(LEN=*), parameter :: EFTCAMB_version = 'V3.1 Jan26'
+    character(len=*), parameter :: EFTCAMB_version = 'V3.1 Jan26'
 
-    integer , parameter :: EFT_names_max_length       = 20    !< maximum length of names for EFT functions and parameters.
-    integer , parameter :: EFT_names_latex_max_length = 40    !< maximum length of latex names for EFT functions and parameters.
+    integer, parameter :: EFT_names_max_length = 128   !< maximum length of names for EFT functions and parameters.
+    !< maximum length of latex names for EFT functions and parameters.
+    integer, parameter :: EFT_names_latex_max_length = 40
+
+    !< return to GR time (> 1) of a model that is GR within the threshold at all times: the EFT perturbations are
+    !! never switched on. It is stored as the perturbation turn-on time, so it is also accepted as an input turn-on
+    !! (e.g. when the parameters of a CAMBdata, results.Params, are used again).
+    real(dl), parameter :: EFT_RGR_never_on = 1.1_dl
 
     ! Debug flag. This sintax allows for compile time decorators that look nice.
 #ifdef DEBUG
-    logical , parameter :: DebugEFTCAMB = .true.              !< EFTCAMB debug flag. This will turn on printing of many things to aid debugging the code.
+    !< EFTCAMB debug flag. This will turn on printing of many things to aid debugging the code.
+    logical, parameter :: DebugEFTCAMB = .true.
 #else
-    logical , parameter :: DebugEFTCAMB = .false.             !< EFTCAMB debug flag. This will turn on printing of many things to aid debugging the code.
+    !< EFTCAMB debug flag. This will turn on printing of many things to aid debugging the code.
+    logical, parameter :: DebugEFTCAMB = .false.
 #endif
 
-end module EFT_def
+    end module EFT_def
 
-!----------------------------------------------------------------------------------------
+! ----------------------------------------------------------------------------------------

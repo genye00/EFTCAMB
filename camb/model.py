@@ -1,11 +1,9 @@
-from __future__ import annotations
-
 import ctypes
 import logging
 from ctypes import POINTER, byref, c_bool, c_double, c_int, c_void_p
-from typing import overload
+from typing import ClassVar, overload
 
-from . import bbn, constants
+from . import _ini, bbn, constants
 from . import recombination as recomb
 from . import reionization as reion
 from .baseconfig import (
@@ -37,7 +35,7 @@ from .recombination import RecombinationModel
 from .reionization import ReionizationModel
 from .sources import SourceWindow
 
-# Union and Optional types are now built-in to Python 3.10+
+logger = logging.getLogger(__name__)
 
 max_nu = 5
 max_transfer_redshifts = 256
@@ -132,6 +130,15 @@ neutrino_hierarchy_inverted = "inverted"
 neutrino_hierarchy_degenerate = "degenerate"
 neutrino_hierarchies = [neutrino_hierarchy_normal, neutrino_hierarchy_inverted, neutrino_hierarchy_degenerate]
 
+_set_neutrinos_args = [
+    POINTER(c_double),
+    POINTER(c_double),
+    POINTER(c_double),
+    POINTER(c_int),
+    POINTER(c_int),
+    POINTER(c_double),
+]
+
 
 class TransferParams(CAMB_Structure):
     """
@@ -140,7 +147,7 @@ class TransferParams(CAMB_Structure):
     Not intended to be separately instantiated, only used as part of CAMBparams.
     """
 
-    _fields_ = [
+    _fields_ = (
         ("high_precision", c_bool, "True for more accuracy"),
         (
             "accurate_massive_neutrinos",
@@ -156,7 +163,7 @@ class TransferParams(CAMB_Structure):
             {"size": "PK_num_redshifts"},
             "redshifts to output for the matter transfer and power",
         ),
-    ]
+    )
 
 
 class AccuracyParams(CAMB_Structure):
@@ -170,12 +177,14 @@ class AccuracyParams(CAMB_Structure):
     If you want to set fields with :func:`.camb.set_params`, use 'Accuracy.xxx':yyy in the parameter dictionary.
     """
 
-    _fields_ = [
+    _fields_ = (
         (
             "AccuracyBoost",
             c_double,
-            "general accuracy setting effecting everything related to step sizes etc. "
-            "(including separate settings below except the next two)",
+            (
+                "general accuracy setting effecting everything related to step sizes etc. "
+                "(including separate settings below except the next two)"
+            ),
         ),
         (
             "lSampleBoost",
@@ -192,6 +201,11 @@ class AccuracyParams(CAMB_Structure):
             c_double,
             "Number of time steps for background thermal history and source window interpolation",
         ),
+        (
+            "TimeSwitchBoost",
+            c_double,
+            "Accuracy for limit/domination approximation switches",
+        ),
         ("IntTolBoost", c_double, "Tolerances for integrating differential equations"),
         ("SourcekAccuracyBoost", c_double, "Accuracy of k sampling for source time integration"),
         ("IntkAccuracyBoost", c_double, "Accuracy of k sampling for integration"),
@@ -205,7 +219,7 @@ class AccuracyParams(CAMB_Structure):
         ("SourceLimberBoost", c_double, "Scales when to switch to Limber for source windows"),
         ("KmaxBoost", c_double, "Boost max k for source window functions"),
         ("neutrino_q_boost", c_double, "Number of momenta integrated for neutrino perturbations"),
-    ]
+    )
 
 
 class SourceTermParams(CAMB_Structure):
@@ -215,7 +229,7 @@ class SourceTermParams(CAMB_Structure):
     Not intended to be separately instantiated, only used as part of CAMBparams.
     """
 
-    _fields_ = [
+    _fields_ = (
         (
             "limber_windows",
             c_bool,
@@ -225,8 +239,10 @@ class SourceTermParams(CAMB_Structure):
         (
             "limber_phi_lmin",
             c_int,
-            "When limber_windows=True, the minimum L to use Limber approximation for the "
-            "lensing potential and other sources (which may use higher but not lower)",
+            (
+                "When limber_windows=True, the minimum L to use Limber approximation for the "
+                "lensing potential and other sources (which may use higher but not lower)"
+            ),
         ),
         ("counts_density", c_bool, "Include the density perturbation source"),
         ("counts_redshift", c_bool, "Include redshift distortions"),
@@ -235,8 +251,10 @@ class SourceTermParams(CAMB_Structure):
         (
             "counts_radial",
             c_bool,
-            "Radial displacement velocity term; does not include time delay; "
-            "subset of counts_velocity, just 1 / (chi * H) term",
+            (
+                "Radial displacement velocity term; does not include time delay; "
+                "subset of counts_velocity, just 1 / (chi * H) term"
+            ),
         ),
         ("counts_timedelay", c_bool, "Include time delay terms * 1 / (H * chi)"),
         ("counts_ISW", c_bool, "Include tiny ISW terms"),
@@ -249,7 +267,7 @@ class SourceTermParams(CAMB_Structure):
         ("line_extra", c_bool, "Include other sources"),
         ("line_reionization", c_bool, "Replace the E modes with 21cm polarization"),
         ("use_21cm_mK", c_bool, "Use mK units for 21cm"),
-    ]
+    )
 
 
 class CustomSources(CAMB_Structure):
@@ -258,11 +276,11 @@ class CustomSources(CAMB_Structure):
     Don't change this directly, instead call  :meth:`.model.CAMBparams.set_custom_scalar_sources`.
     """
 
-    _fields_ = [
+    _fields_ = (
         ("num_custom_sources", c_int, "number of sources set"),
         ("c_source_func", c_void_p, "Don't directly change this"),
         ("custom_source_ell_scales", AllocatableArrayInt, "scaling in L for outputs"),
-    ]
+    )
 
 
 @fortran_class
@@ -284,7 +302,7 @@ class CAMBparams(F2003Class):
 
     """
 
-    _fields_ = [
+    _fields_ = (
         ("WantCls", c_bool, "Calculate C_L"),
         ("WantTransfer", c_bool, "Calculate matter transfer functions and matter power spectrum"),
         ("WantScalars", c_bool, "Calculates scalar modes"),
@@ -302,6 +320,15 @@ class CAMBparams(F2003Class):
         ("min_l", c_int, "l_min for the scalar C_L (1 or 2, L=1 dipoles are Newtonian Gauge)"),
         ("max_l", c_int, "l_max for the scalar C_L"),
         ("max_l_tensor", c_int, "l_max for the tensor C_L"),
+        (
+            "lens_output_margin",
+            c_int,
+            (
+                "Number of L below max_l down to which lensed C_L are guaranteed to be output; "
+                "the unlensed C_L used in the lensing convolution is treated as reliable to "
+                "max_l - (lens_output_margin - 50), so this also sets the lensed convolution margin."
+            ),
+        ),
         ("max_eta_k", c_double, "Maximum k*eta_0 for scalar C_L, where eta_0 is the conformal time today"),
         ("max_eta_k_tensor", c_double, "Maximum k*eta_0 for tensor C_L, where eta_0 is the conformal time today"),
         ("ombh2", c_double, "Omega_baryon h^2"),
@@ -317,8 +344,10 @@ class CAMBparams(F2003Class):
         (
             "share_delta_neff",
             c_bool,
-            "Share the non-integer part of num_nu_massless between the eigenstates. "
-            "This is not needed or used in the python interface.",
+            (
+                "Share the non-integer part of num_nu_massless between the eigenstates. "
+                "This is not needed or used in the python interface."
+            ),
         ),
         (
             "nu_mass_degeneracies",
@@ -371,8 +400,10 @@ class CAMBparams(F2003Class):
         (
             "DoLateRadTruncation",
             c_bool,
-            "If true, use smooth approx to radiation perturbations after decoupling on small"
-            " scales, saving evolution of irrelevant oscillatory multipole equations",
+            (
+                "If true, use smooth approx to radiation perturbations after decoupling on small"
+                " scales, saving evolution of irrelevant oscillatory multipole equations"
+            ),
         ),
         (
             "Evolve_baryon_cs",
@@ -392,29 +423,55 @@ class CAMBparams(F2003Class):
         ("min_l_logl_sampling", c_int, "Minimum L to use log sampling for L"),
         ("SourceWindows", AllocatableObjectArray(SourceWindow)),
         ("CustomSources", CustomSources),
+        # EFTCAMB MOD START: EFTCAMB objects, last as in the Fortran CAMBparams type
         ("EFTCAMB", AllocatableObject(EFTCAMB)),
         ("EFTCAMB_parameter_cache", AllocatableObject(EFTCAMB_parameter_cache)),
-    ]
+        # EFTCAMB MOD END.
+    )
 
     H0: float
     SourceWindows: list[SourceWindow]
 
     _fortran_class_module_ = "model"
 
-    _methods_ = [
-        (
-            "SetNeutrinoHierarchy",
-            [POINTER(c_double), POINTER(c_double), POINTER(c_double), POINTER(c_int), POINTER(c_int)],
-        ),
+    _methods_ = (
+        ("SetNeutrinoHierarchy", _set_neutrinos_args),
+        ("SetNeutrinoMasses", _set_neutrinos_args),
         ("Validate", None, c_int),
         ("PrimordialPower", [numpy_1d, numpy_1d, POINTER(c_int), POINTER(c_int)]),
         ("SetCustomSourcesFunc", [POINTER(c_int), POINTER(ctypes.c_void_p), numpy_1d_int]),
-    ]
+    )
 
     def __init__(self, **kwargs):
         set_default_params(self)
         self.InitPower.set_params()
         super().__init__(**kwargs)
+
+    # EFTCAMB MOD START: save and restore the EFTCAMB model (pickle, deepcopy, repr/eval)
+    # The python EFTCAMB class maps only the flags of the Fortran TEFTCAMB, not its allocated model: the state also
+    # stores the EFTCAMB parameters, and the model is re-initialized from them when the state is restored.
+    def __getstate__(self) -> dict:
+        state = super().__getstate__()
+        eft = self.EFTCAMB
+        if eft is not None and eft.EFTflag != 0:
+            state["EFTCAMB_parameters"] = eft.current_parameters()
+            # filled again by every calculation
+            state.pop("EFTCAMB_parameter_cache", None)
+        return state
+
+    def __setstate__(self, state):
+        state = dict(state)
+        eft_parameters = state.pop("EFTCAMB_parameters", None)
+        super().__setstate__(state)
+        if eft_parameters:
+            # flags as saved, including those not set from the parameters
+            eft_flags = self.EFTCAMB.__getstate__()
+            self.EFTCAMB.initialize_parameters(self, eft_parameters, print_header=False)
+            eft = self.EFTCAMB
+            for key, value in eft_flags.items():
+                setattr(eft, key, value)
+
+    # EFTCAMB MOD END.
 
     def validate(self):
         """
@@ -423,6 +480,15 @@ class CAMBparams(F2003Class):
         :return: True if OK
         """
         return self.f_Validate() != 0
+
+    def write_ini(self, ini_filename, validate=True):
+        """
+        Write the current parameters to a CAMB .ini file.
+
+        :param ini_filename: path to the output .ini file
+        :param validate: whether to validate the written file
+        """
+        return _ini.write_ini(self, ini_filename, validate=validate)
 
     def set_accuracy(
         self,
@@ -513,19 +579,20 @@ class CAMBparams(F2003Class):
         :param pk_tensor: array of tensor spectrum values
         :param effective_ns_for_nonlinear: an effective n_s for use with approximate non-linear corrections
         """
+        if pk is None and pk_tensor is None:
+            raise CAMBValueError("Must provide at least one of pk or pk_tensor")
         self.InitPower = SplinedInitialPower()
         initpower = self.InitPower
         if effective_ns_for_nonlinear is not None:
             initpower.effective_ns_for_nonlinear = effective_ns_for_nonlinear
-        if pk is None:
-            pk = np.empty(0)
-        elif len(k) != len(pk):
+        if pk is not None and len(k) != len(pk):
             raise CAMBValueError("k and P(k) arrays must be same size")
         if pk_tensor is not None:
             if len(k) != len(pk_tensor):
                 raise CAMBValueError("k and P_tensor(k) arrays must be same size")
             initpower.set_tensor_table(k, pk_tensor)
-        initpower.set_scalar_table(k, pk)
+        if pk is not None:
+            initpower.set_scalar_table(k, pk)
         return self
 
     def set_initial_power(self, initial_power_params):
@@ -592,9 +659,36 @@ class CAMBparams(F2003Class):
                 theta_test = rs / (data.angular_diameter_distance(zstar) * (1 + zstar))
             return theta_test - theta
 
+        # EFTCAMB MOD START: EFT models can be invalid (unstable, background solver failure) far from the solution:
+        # search above the matter-only limit, and move bracket ends where the model fails towards the estimate
+        H0_min, H0_max = theta_H0_range
+        if self.EFTCAMB is not None and self.EFTCAMB.EFTflag != 0:
+            H0_min = max(H0_min, 1.1 * 100 * np.sqrt(self.ombh2 + self.omch2 + self.omnuh2))
+            H0_target = est_H0 if H0_min < est_H0 < H0_max else 0.5 * (H0_min + H0_max)
+
+            def valid_end(H0_end):
+                for _ in range(40):
+                    try:
+                        f(H0_end)
+                        return H0_end
+                    except CAMBError:
+                        H0_end = 0.5 * (H0_end + H0_target)
+                raise CAMBParamRangeError("No valid H0 for this EFTCAMB model found inside of theta_H0_range")
+
+            H0_min, H0_max = valid_end(H0_min), valid_end(H0_max)
+            # models whose H0 is set by the EFT background (e.g. Horndeski without designer potential) adopt it and
+            # ignore the input H0: theta does not depend on it and cannot be used to set it
+            if abs(data.Params.H0 / H0_max - 1) > 1e-9:
+                raise CAMBValueError(
+                    "cosmomc_theta/thetastar cannot be used with this EFTCAMB model: its H0 "
+                    f"({data.Params.H0:.4f}) is set by the EFT background, not by the input H0"
+                )
+        # EFTCAMB MOD END
+
         try:
             # noinspection PyTypeChecker
-            self.H0 = brentq(f, theta_H0_range[0], theta_H0_range[1], rtol=5e-5)  # type: ignore
+            # use _set_H0 so any model state updated by setter_H0 matches the final H0
+            _set_H0(self, brentq(f, H0_min, H0_max, rtol=5e-5))
             if not cosmomc_approx and abs(self.H0 - est_H0) > iteration_threshold:
                 # iterate with recalculation of recombination and zstar
                 self.set_H0_for_theta(
@@ -609,6 +703,7 @@ class CAMBparams(F2003Class):
 
     def set_cosmology(
         self,
+        *,
         H0: float | None = None,
         ombh2=0.022,
         omch2=0.12,
@@ -617,7 +712,8 @@ class CAMBparams(F2003Class):
         thetastar: float | None = None,
         neutrino_hierarchy: str | int = "degenerate",
         num_massive_neutrinos=1,
-        mnu=0.06,
+        mnu: float | None = 0.06,
+        omnuh2_active: float | None = None,
         nnu=constants.default_nnu,
         YHe: float | None = None,
         meffsterile=0.0,
@@ -639,10 +735,10 @@ class CAMBparams(F2003Class):
 
         Instead of setting the Hubble parameter directly, you can instead set the acoustic scale parameter
         (cosmomc_theta, which is based on a fitting formula for simple models, or thetastar, which is numerically
-        calculated more generally). Note that you must have already set the dark energy model, you can't use
-        set_cosmology with theta and then change the background evolution (which would change theta at the calculated
-        H0 value). Likewise, the dark energy model cannot depend explicitly on H0 unless you provide a custom
-        setter_H0 function to update the model for each H0 iteration used to search for thetastar.
+        calculated more generally). Note that you must have already set the dark energy and recombination model,
+        you can't use set_cosmology with theta and then change the background evolution (which would change theta
+        at the calculated H0 value). Likewise, the dark energy model cannot depend explicitly on H0 unless you provide
+        a custom setter_H0 function to update the model for each H0 iteration used to search for thetastar.
 
         If in doubt, print CAMBparams after setting parameters to see the underlying values that have been set.
 
@@ -660,13 +756,18 @@ class CAMBparams(F2003Class):
                     distance :math:`D_M`, where both quantities are evaluated at :math:`z_*`, the redshift at
                     which the optical depth (excluding reionization) is unity. Leave unset to use H0 or cosmomc_theta.
         :param neutrino_hierarchy: 'degenerate', 'normal', or 'inverted' (1 or 2 eigenstate approximation)
-        :param num_massive_neutrinos:  number of massive neutrinos. If meffsterile is set, this is the number of
-                                       massive active neutrinos.
-        :param mnu: sum of neutrino masses (in eV). Omega_nu is calculated approximately from this assuming neutrinos
-               non-relativistic today; i.e. here is defined as a direct proxy for Omega_nu. Internally the actual
-               physical mass is calculated from the Omega_nu accounting for small mass-dependent velocity corrections
-               but neglecting spectral distortions to the neutrino distribution.
-               Set the neutrino field values directly if you need finer control or more complex neutrino models.
+        :param num_massive_neutrinos: number of massive neutrinos for degenerate neutrinos.
+               Usually 1 for a single light mass, or 3 for degenerate approximation at any mass.
+               Ignored for 'normal' or 'inverted' neutrino_hierarchy
+               If meffsterile is set, this is the number of massive active neutrinos.
+        :param mnu: sum of neutrino masses (in eV).
+               :math:`\Omega_\nu h^2` is calculated from this accounting for the small finite-temperature contribution
+               to the neutrino density today (but neglecting spectral distortions to the neutrino distribution).
+
+               To match a given :math:`\Omega_\nu h^2` set omnuh2_active instead. Set the neutrino eigenstate
+               field values directly if you need finer control or more complex neutrino models.
+        :param omnuh2_active: alternative to mnu (which must then be set to None) that sets
+               :math:`\Omega_\nu h^2` for the active neutrinos directly.
         :param nnu: N_eff, effective relativistic degrees of freedom
         :param YHe: Helium mass fraction. If None, set from BBN consistency.
         :param meffsterile: effective mass of sterile neutrinos (set along with nnu greater than the standard value).
@@ -693,37 +794,38 @@ class CAMBparams(F2003Class):
             else:
                 self.bbn_predictor = bbn_predictor or bbn.get_predictor()
             YHe = self.bbn_predictor.Y_He(ombh2 * (constants.COBE_CMBTemp / TCMB) ** 3, nnu - standard_neutrino_neff)
-        self.YHe = YHe
+        self.YHe: float = YHe
         self.TCMB = TCMB
         self.ombh2 = ombh2
         self.omch2 = omch2
         self.Alens = Alens
 
-        neutrino_mass_fac = constants.neutrino_mass_fac * (constants.COBE_CMBTemp / TCMB) ** 3
-
         if not isinstance(neutrino_hierarchy, str):
             neutrino_hierarchy = neutrino_hierarchies[neutrino_hierarchy - 1]
 
-        if nnu >= standard_neutrino_neff or neutrino_hierarchy != neutrino_hierarchy_degenerate:
-            omnuh2 = mnu / neutrino_mass_fac * (standard_neutrino_neff / 3) ** 0.75
-        else:
-            omnuh2 = mnu / neutrino_mass_fac * (nnu / 3.0) ** 0.75
+        if omnuh2_active is not None and mnu is not None:
+            raise CAMBError("Set mnu=None when setting omnuh2_active.")
+        if omnuh2_active is None and mnu is None:
+            raise CAMBError("Set one of mnu or omnuh2_active.")
+
+        neutrino_mass_fac = constants.neutrino_mass_fac * (constants.COBE_CMBTemp / TCMB) ** 3
         omnuh2_sterile = meffsterile / neutrino_mass_fac
         if omnuh2_sterile > 0 and nnu < standard_neutrino_neff:
-            raise CAMBError("sterile neutrino mass required Neff> %.3g" % constants.default_nnu)
-        if omnuh2 and not num_massive_neutrinos:
-            raise CAMBError("non-zero mnu with zero num_massive_neutrinos")
+            raise CAMBError(f"sterile neutrino mass required Neff> {standard_neutrino_neff:.3g}")
+        if (mnu or omnuh2_active) and not num_massive_neutrinos:
+            raise CAMBError("non-zero neutrino mass with zero num_massive_neutrinos")
 
-        omnuh2 = omnuh2 + omnuh2_sterile
-        self.omnuh2 = omnuh2
         self.omk = omk
         assert num_massive_neutrinos == int(num_massive_neutrinos)
-        self.f_SetNeutrinoHierarchy(
-            byref(c_double(omnuh2)),
+        # SetNeutrinoMasses takes the physical mass sum, SetNeutrinoHierarchy the (proxy) density directly
+        set_neutrinos = self.f_SetNeutrinoHierarchy if mnu is None else self.f_SetNeutrinoMasses
+        set_neutrinos(
+            byref(c_double(omnuh2_active + omnuh2_sterile if mnu is None else mnu)),
             byref(c_double(omnuh2_sterile)),
             byref(c_double(nnu)),
             byref(c_int(neutrino_hierarchies.index(neutrino_hierarchy) + 1)),
             byref(c_int(int(num_massive_neutrinos))),
+            byref(c_double(standard_neutrino_neff)),
         )
 
         if cosmomc_theta or thetastar:
@@ -742,7 +844,6 @@ class CAMBparams(F2003Class):
                 theta_H0_range=(_H0_thmin, theta_H0_range[1]),
                 setter_H0=setter_H0,
             )
-            # EFTCAMB MOD END
 
         else:
             if H0 is None:
@@ -816,24 +917,42 @@ class CAMBparams(F2003Class):
         :param reionization_model: name of a ReionizationModel class
         """
 
-        # EFTCAMB is initialized using the flags for the darkenergy model
-        # should prevent double counting the DE. When dark_energy_model \= EFTCAMB
-        # EFTCAMB is initialized with EFTflag = 0 (default params)
+        # EFTCAMB MOD START: EFTCAMB is selected with dark_energy_model
+        # dark_energy_model = EFTCAMB initializes EFTCAMB with EFTflag = 0 (default params), to be set up with
+        # EFTCAMB.initialize_parameters. Another dark energy model cannot be selected while an EFTCAMB model
+        # (EFTflag != 0, which replaces the dark energy model) is active.
         if dark_energy_model == "EFTCAMB":
             self.EFTCAMB = self.make_class_named("EFTCAMB", EFTCAMB)
             self.DarkEnergy = self.make_class_named("fluid", DarkEnergyModel)
         elif dark_energy_model:
+            self._check_no_active_eft_model(f"dark_energy_model={dark_energy_model!r}")
             self.DarkEnergy = self.make_class_named(dark_energy_model, DarkEnergyModel)
+        # Original code:
+        # if dark_energy_model:
+        #     self.DarkEnergy = self.make_class_named(dark_energy_model, DarkEnergyModel)
         # EFTCAMB MOD END.
 
         if initial_power_model:
             self.InitPower = self.make_class_named(initial_power_model, InitialPower)
         if non_linear_model:
-            self.NonLinear = self.make_class_named(non_linear_model, NonLinearModel)
+            self.NonLinearModel = self.make_class_named(non_linear_model, NonLinearModel)
         if recombination_model:
             self.Recomb = self.make_class_named(recombination_model, RecombinationModel)
         if reionization_model:
             self.Reion = self.make_class_named(reionization_model, ReionizationModel)
+
+    # EFTCAMB MOD START
+    def _check_no_active_eft_model(self, what):
+        """
+        Raise CAMBValueError if an EFTCAMB model is active: it replaces the dark energy model, which would be ignored.
+        """
+        if self.EFTCAMB is not None and self.EFTCAMB.EFTflag != 0:
+            raise CAMBValueError(
+                f"{what} cannot be used with an active EFTCAMB model (EFTflag={self.EFTCAMB.EFTflag}), which replaces "
+                "the dark energy model: switch EFTCAMB off first, e.g. set_params(cp=pars, EFTflag=0, ...)"
+            )
+
+    # EFTCAMB MOD END
 
     def set_dark_energy(
         self,
@@ -858,6 +977,9 @@ class CAMBparams(F2003Class):
         :param dark_energy_model: model to use ('fluid' or 'ppf'), default is 'fluid'
         :return: self
         """
+        # EFTCAMB MOD START
+        self._check_no_active_eft_model("set_dark_energy")
+        # EFTCAMB MOD END
 
         de = self.make_class_named(dark_energy_model, DarkEnergyEqnOfState)
         de.set_params(
@@ -875,7 +997,10 @@ class CAMBparams(F2003Class):
         :param dark_energy_model:  model to use ('fluid' or 'ppf'), default is 'fluid'
         :return: self
         """
-        if dark_energy_model == "fluid" and np.any(w < -1):
+        # EFTCAMB MOD START
+        self._check_no_active_eft_model("set_dark_energy_w_a")
+        # EFTCAMB MOD END
+        if dark_energy_model == "fluid" and np.any(np.asarray(w) < -1):
             raise CAMBError("fluid dark energy model does not support w crossing -1")
         self.DarkEnergy = self.make_class_named(dark_energy_model, DarkEnergyEqnOfState)
         # Note that assigning to allocatable fields makes deep copies of the object
@@ -908,14 +1033,14 @@ class CAMBparams(F2003Class):
 
     def get_DH(self, ombh2=None, delta_neff=None):
         r"""
-        Get deuterium ration D/H by interpolation using the
+        Get deuterium ratio D/H by interpolation using the
         :class:`.bbn.BBNPredictor` instance passed to :meth:`set_cosmology`
         (or the default one, if `Y_He` has not been set).
 
         :param ombh2: :math:`\Omega_b h^2` (default: value passed to :meth:`set_cosmology`)
         :param delta_neff:  additional :math:`N_{\rm eff}` relative to standard value (of 3.044)
                            (default: from values passed to :meth:`set_cosmology`)
-        :return: BBN helium nucleon fraction D/H
+        :return: BBN deuterium ratio D/H
         """
         try:
             ombh2 = ombh2 if ombh2 is not None else self.ombh2
@@ -946,6 +1071,8 @@ class CAMBparams(F2003Class):
         """
         if not len(redshifts):
             raise CAMBError("set_matter_power redshifts list is empty")
+        if np.any(np.asarray(redshifts) < 0):
+            raise CAMBValueError("set_matter_power redshifts must be non-negative")
 
         self.WantTransfer = True
         self.Transfer.high_precision = True
@@ -959,7 +1086,7 @@ class CAMBparams(F2003Class):
                 else:
                     self.NonLinear = NonLinear_pk
                 if not silent and (kmax < 5 or kmax < 20 and np.max(zs) > 4):
-                    logging.warning("Using kmax=%s with Halofit non-linear models may give inaccurate results" % kmax)
+                    logger.warning(f"Using kmax={kmax} with Halofit non-linear models may give inaccurate results")
             else:
                 if self.NonLinear in [NonLinear_lens, NonLinear_both]:
                     self.NonLinear = NonLinear_lens
@@ -969,7 +1096,7 @@ class CAMBparams(F2003Class):
         if not silent and np.any(np.array(zs) - np.array(redshifts) != 0):
             print("Note: redshifts have been re-sorted (earliest first)")
         if len(redshifts) > max_transfer_redshifts:
-            raise CAMBError("You can have at most %s redshifts" % max_transfer_redshifts)
+            raise CAMBError(f"You can have at most {max_transfer_redshifts} redshifts")
         self.Transfer.PK_redshifts = zs
         return self
 
@@ -995,8 +1122,8 @@ class CAMBparams(F2003Class):
         self,
         lmax,
         max_eta_k=None,
-        lens_potential_accuracy=0,
-        lens_margin=150,
+        lens_potential_accuracy=None,
+        lens_output_margin=200,
         k_eta_fac=2.5,
         lens_k_eta_reference=18000.0,
         nonlinear=None,
@@ -1010,10 +1137,15 @@ class CAMBparams(F2003Class):
         :param lmax: :math:`\ell_{\rm max}` you want
         :param max_eta_k: maximum value of :math:`k \eta_0\approx k\chi_*` to use, which indirectly sets k_max.
                           If None, sensible value set automatically.
-        :param lens_potential_accuracy: Set to 1 or higher if you want to get the lensing potential accurate
-                                        (1 is only Planck-level accuracy)
-        :param lens_margin: the :math:`\Delta \ell_{\rm max}` to use to ensure lensed :math:`C_\ell` are correct
-                            at :math:`\ell_{\rm max}`
+        :param lens_potential_accuracy: Set to 1 or higher to manually set lensing potential accuracy, or 0 to
+                                        reproduce the previous low-accuracy default. If None, use an automatic
+                                        high-accuracy default of ``max(4, (lmax - 1500) / 500)``. The floor of 4
+                                        is set by lensing-potential convergence (the lensed CMB needs less); both
+                                        are within check_accuracy tolerances.
+        :param lens_output_margin: the :math:`\Delta \ell_{\rm max}` margin added to ``max_l`` when ``DoLensing``
+                                   is true, so that the lensed :math:`C_\ell` output reaches the requested
+                                   :math:`\ell_{\rm max}`. Also written to ``pars.lens_output_margin`` so the
+                                   Fortran lensing code uses the matching floor.
         :param k_eta_fac:  k_eta_fac default factor for setting max_eta_k = k_eta_fac*lmax if max_eta_k=None
         :param lens_k_eta_reference:  value of max_eta_k to use when lens_potential_accuracy>0; use
                                       k_eta_max = lens_k_eta_reference*lens_potential_accuracy
@@ -1021,11 +1153,14 @@ class CAMBparams(F2003Class):
                           preserves current setting
         :return: self
         """
+        self.lens_output_margin = lens_output_margin
         if self.DoLensing:
-            self.max_l = lmax + lens_margin
+            self.max_l = lmax + lens_output_margin
         else:
             self.max_l = lmax
         self.max_eta_k = max_eta_k or self.max_l * k_eta_fac
+        if lens_potential_accuracy is None:
+            lens_potential_accuracy = max(4.0, (lmax - 1500.0) / 500.0)
         if lens_potential_accuracy:
             self.set_nonlinear_lensing(nonlinear is not False)
             self.max_eta_k = max(self.max_eta_k, lens_k_eta_reference * lens_potential_accuracy)
@@ -1074,7 +1209,7 @@ class CAMBparams(F2003Class):
         else:
             return powers
 
-    _custom_source_name_dict: dict = {}
+    _custom_source_name_dict: ClassVar[dict] = {}
 
     def set_custom_scalar_sources(
         self, custom_sources, source_names=None, source_ell_scales=None, frame="CDM", code_path=None
@@ -1099,7 +1234,7 @@ class CAMBparams(F2003Class):
                 raise CAMBValueError("source_ell_scales must be a dictionary if custom_sources is")
             lst = []
             source_names = []
-            for name in custom_sources.keys():
+            for name in custom_sources:
                 source_names.append(name)
                 lst.append(custom_sources[name])
             custom_sources = lst
@@ -1144,10 +1279,16 @@ class CAMBparams(F2003Class):
 
         :param params: another CAMBparams instance
         """
-        p1 = str(params)
-        p2 = str(self)
-        for line1, line2 in zip(p1.split("\n"), p2.split("\n")):
-            if line1 != line2:
+        import difflib
+        from itertools import zip_longest
+
+        lines1 = str(params).split("\n")
+        lines2 = str(self).split("\n")
+        # align the lines, so extra lines in one structure (e.g. source windows) don't shift all later lines
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, lines1, lines2, autojunk=False).get_opcodes():
+            if tag == "equal":
+                continue
+            for line1, line2 in zip_longest(lines1[i1:i2], lines2[j1:j2], fillvalue=""):
                 print(line1, " <-> ", line2)
 
 

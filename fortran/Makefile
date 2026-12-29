@@ -28,9 +28,13 @@ ifneq ($(CLUSTER_SAFE), 0)
 NONNATIVE = 1
 endif
 
-#Will detect ifort/gfortran or edit for your compiler
+#Will detect ifort/gfortran/flang or edit for your compiler
 ifneq ($(COMPILER),gfortran)
+ifneq ($(COMPILER),flang)
 ifortErr = $(shell which ifort >/dev/null 2>&1; echo $$?)
+else
+ifortErr = 1
+endif
 else
 ifortErr = 1
 endif
@@ -48,15 +52,27 @@ $(warning ** ifort version lower than 18.0.1 may not work with the Python wrappe
 endif
 
 
+# EFTCAMB MOD START: link MKL (BLAS/LAPACK) with ifort
 ifeq ($(shell test $(ifortVer_major) -gt 15; echo $$?),0)
 COMMON_FFLAGS = -fpp -qmkl -qopenmp
 else
 COMMON_FFLAGS = -fpp -mkl -openmp
 endif
+# original code:
+#ifeq ($(shell test $(ifortVer_major) -gt 15; echo $$?),0)
+#COMMON_FFLAGS = -fpp -qopenmp
+#else
+#COMMON_FFLAGS = -fpp -openmp
+#endif
+# EFTCAMB MOD END
 COMMON_FFLAGS += -gen-dep=$$*.d
 
 FFLAGS = -fp-model precise -W0 -WB $(COMMON_FFLAGS)
+# EFTCAMB MOD START: EFTCAMB debug flags
 DEBUGFLAGS =  -g -check all -check noarg_temp_created -traceback -fpe2 $(COMMON_FFLAGS) -DDEBUG -mkl
+# original code:
+#DEBUGFLAGS =  -g -check all -check noarg_temp_created -traceback -fpe0 $(COMMON_FFLAGS)
+# EFTCAMB MOD END
 
 ifeq ($(shell uname -s),Darwin)
 SFFLAGS = -dynamiclib #-fpic
@@ -86,6 +102,9 @@ endif
 
 else
 gfortErr = $(shell which gfortran >/dev/null; echo $$?)
+ifeq ($(COMPILER),flang)
+gfortErr = 1
+endif
 ifeq "$(gfortErr)" "0"
 #Gfortran compiler (version 6+):
 compiler_ver = $(shell gfortran -dumpversion 2>&1)
@@ -100,13 +119,24 @@ COMMON_FFLAGS = -MMD -cpp -ffree-line-length-none -fallow-argument-mismatch -fma
 #COMMON_FFLAGS = -MMD -cpp -ffree-line-length-none -fmax-errors=4 -fopenmp
 # EFTCAMB MOD END
 # Using -ffast-math causes differences between Debug and Release configurations.
+# EFTCAMB MOD START: silence warnings and define DEBUG in debug builds
 FFLAGS = -O3 -w $(COMMON_FFLAGS)
 DEBUGFLAGS = -g -fbacktrace -ffpe-trap=invalid,overflow,zero -fbounds-check $(COMMON_FFLAGS) -DDEBUG
+# original code:
+#FFLAGS = -O3 $(COMMON_FFLAGS)
+#DEBUGFLAGS = -g -fbacktrace -ffpe-trap=invalid,overflow,zero -fbounds-check $(COMMON_FFLAGS)
+# EFTCAMB MOD END
 ifeq ($(shell uname -s),Darwin)
 SFFLAGS = -dynamiclib #-fpic
 ifneq ($(shell echo $(compiler_ver) | awk '{print ($$1 >= 14.0)}'),0)
+# Static runtimes help isolate the Python extension from differently compiled
+# libraries loaded into the same process. Only request them when the complete
+# static runtime needed by this OpenMP build is available.
 LIBGFORTRAN_A := $(shell $(F90C) -print-file-name=libgfortran.a)
-ifneq ($(shell [ -f "$(LIBGFORTRAN_A)" ] && echo yes),)
+LIBQUADMATH_A := $(shell $(F90C) -print-file-name=libquadmath.a)
+LIBGCC_A := $(shell $(F90C) -print-file-name=libgcc.a)
+LIBGOMP_A := $(shell $(F90C) -print-file-name=libgomp.a)
+ifneq ($(shell [ -f "$(LIBGFORTRAN_A)" ] && [ -f "$(LIBQUADMATH_A)" ] && [ -f "$(LIBGCC_A)" ] && [ -f "$(LIBGOMP_A)" ] && echo yes),)
 SFFLAGS += -static-libgfortran -static-libquadmath -static-libgcc
 endif
 endif
@@ -118,10 +148,11 @@ endif
 
 MODOUT =  -J$(OUTPUT_DIR)
 SMODOUT = -J$(DLL_DIR)
-
-ifneq ($(FISHER),)
-F90CRLINK += $(BLAS_FLAG) $(LAPACK_FLAG)
-endif
+# EFTCAMB MOD START: use the configurable lapack flags
+FISHER_LINK = $(BLASFLAG) $(LAPACK_FLAG)
+# original code:
+#FISHER_LINK = -lblas -llapack
+# EFTCAMB MOD END
 
 ifeq ($(shell uname -s),Darwin)
 NONNATIVE = 1
@@ -130,17 +161,46 @@ ifndef NONNATIVE
 #Note this seems to make code slightly slower in some cases, use CLUSTER_SAFE=1 to test without
 FFLAGS+=-march=native
 endif
+
+else
+#LLVM flang (experimental): used if explicitly requested with COMPILER=flang,
+#or as a last-resort fallback when neither ifort nor gfortran is found.
+#Set F90C to override which flang executable is used.
+FLANGCC := $(shell command -v flang-new 2>/dev/null || command -v flang 2>/dev/null || \
+	ls /usr/bin/flang-new-[0-9]* /usr/bin/flang-[0-9]* /usr/lib/llvm-*/bin/flang 2>/dev/null | sort -V | tail -n1)
+ifeq ($(FLANGCC),)
+$(error No supported Fortran compiler found (checked ifort, gfortran, flang). Install one, or set COMPILER/F90C)
+endif
+
+compiler_ver = flang-$(shell $(FLANGCC) --version 2>&1 | head -n1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+COMPILER = flang
+F90C     ?= $(FLANGCC)
+#SFFLAGS/MODOUT are only meaningful at link time, but (as with the other compilers) get passed to every
+#per-file compile too; flang's clang-based driver warns about that, gfortran/ifort don't, hence -Qunused-arguments.
+COMMON_FFLAGS = -cpp -ffree-form -fopenmp -fPIC -Qunused-arguments
+FFLAGS = -O3 $(COMMON_FFLAGS)
+DEBUGFLAGS = -g -O0 $(COMMON_FFLAGS)
+
+ifeq ($(shell uname -s),Darwin)
+SFFLAGS = -dynamiclib -fPIC
+else
+SFFLAGS = -shared -fPIC
+endif
+
+MODOUT  = -module-dir $(OUTPUT_DIR)
+SMODOUT = -module-dir $(DLL_DIR)
+FISHER_LINK = -lblas -llapack
+
+ifeq ($(shell uname -s),Darwin)
+NONNATIVE = 1
+endif
+ifndef NONNATIVE
+FFLAGS+=-march=native
+endif
 endif
 endif
 
 IFLAG = -I
-
-#Settings for building camb_fits
-#Location of FITSIO and name of library
-FITSDIR       ?= /usr/local/lib
-FITSLIB       = cfitsio
-#Location of HEALPIX for building camb_fits
-HEALPIXDIR    ?= /usr/local/healpix
 
 ifneq ($(FISHER),)
 # Its dependencies are all meet by the libutils.a which always added.

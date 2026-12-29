@@ -5,34 +5,41 @@
 POWERSPECTRUM_FILES ?= InitialPower
 REIONIZATION_FILES ?= reionization
 RECOMBINATION_FILES ?= recfast
-NONLINEAR_FILES     ?= halofit SecondOrderPK
+NONLINEAR_FILES     ?= halofit SPkNonLinear SecondOrderPK ExternalNonLinearRatio
 DARKENERGY_FILES  ?= DarkEnergyFluid DarkEnergyPPF PowellMinimize DarkEnergyQuintessence
 
+# EFTCAMB MOD START: equations file as a variable
 EQUATIONS     ?= equations
+# EFTCAMB MOD END.
 
 BISPECTRUM ?= SeparableBispectrum
 
 #Driver program
 DRIVER        ?= inidriver
-#DRIVER       ?= sigma8
 #DRIVER       ?= tester
 
-Release: OUTPUT_DIR = Release
-Debug: OUTPUT_DIR = Debug
+SOURCE_DIR ?= $(CURDIR)
 
-Release: DLL_DIR = Releaselib
-Debug: DLL_DIR = Debuglib
+# Set CAMB_BUILD_DIR to keep generated build artefacts off the source filesystem.
+# This is useful for bind-mounted worktrees whose host clock differs from the
+# container clock. CAMB and forutils use separate subdirectories under it.
+Release: OUTPUT_DIR = $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/camb/Release,Release)
+Debug: OUTPUT_DIR = $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/camb/Debug,Debug)
 
-OUTPUT_DIR ?= Release
+Release: DLL_DIR = $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/camb/Releaselib,Releaselib)
+Debug: DLL_DIR = $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/camb/Debuglib,Debuglib)
+
+OUTPUT_DIR ?= $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/camb/Release,Release)
 PYCAMB_OUTPUT_DIR ?= ../camb
-DLL_DIR ?= Releaselib
+DLL_DIR ?= $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/camb/Releaselib,Releaselib)
 
 
 CAMBLIB       = libcamb.a
 
 # EFTCAMB MOD START: added equations eft
-SOURCEFILES      = constants config classes MathUtils subroutines DarkAge21cm \
-        DarkEnergyInterface SourceWindows massive_neutrinos model results bessels \
+SOURCEFILES      = constants config classes MathUtils RungeKuttaDP45 DarkAge21cm \
+	DarkEnergyInterface SourceWindows massive_neutrinos model results bessels \
+	hyperspherical_bessels hyperspherical_bessels_airy hyperspherical_bessels_smallnu hyperspherical_bessels_olver \
         $(RECOMBINATION_FILES) $(DARKENERGY_FILES) $(EQUATIONS) \
         $(REIONIZATION_FILES) $(POWERSPECTRUM_FILES) $(NONLINEAR_FILES) \
         lensing $(BISPECTRUM) cmbmain camb camb_python
@@ -42,15 +49,19 @@ SOURCEFILES      = constants config classes MathUtils subroutines DarkAge21cm \
 config.o : constants.o
 classes.o : config.o
 MathUtils.o : classes.o
-subroutines.o : MathUtils.o
-DarkAge21cm.o : subroutines.o
+RungeKuttaDP45.o : MathUtils.o
+DarkAge21cm.o : RungeKuttaDP45.o
 DarkEnergyInterface.o : DarkAge21cm.o
 SourceWindows.o : DarkEnergyInterface.o
 massive_neutrinos.o : SourceWindows.o
 model.o : massive_neutrinos.o
 results.o : model.o
 bessels.o : results.o
-$(RECOMBINATION_FILES).o : bessels.o
+hyperspherical_bessels.o : bessels.o
+hyperspherical_bessels_airy.o : hyperspherical_bessels.o
+hyperspherical_bessels_smallnu.o : hyperspherical_bessels_airy.o
+hyperspherical_bessels_olver.o : hyperspherical_bessels_smallnu.o
+$(RECOMBINATION_FILES).o : hyperspherical_bessels_olver.o
 $(patsubst %,%.o,$(DARKENERGY_FILES)) : $(RECOMBINATION_FILES).o
 $(EQUATIONS).o : $(patsubst %,%.o,$(DARKENERGY_FILES))
 $(REIONIZATION_FILES).o : $(EQUATIONS).o
@@ -63,6 +74,22 @@ camb.o : cmbmain.o
 camb_python.o : camb.o
 # EFTCAMB MOD END.
 
+CAMB_DEPFILES = $(addsuffix .d,$(SOURCEFILES))
+CAMB_DRIVER_DEPFILES = $(CAMB_DEPFILES) $(DRIVER).d
+OUTPUT_LIBRARY_DEPFILES = $(addprefix $(OUTPUT_DIR)/,$(CAMB_DEPFILES))
+OUTPUT_DRIVER_DEPFILES = $(addprefix $(OUTPUT_DIR)/,$(CAMB_DRIVER_DEPFILES))
+DLL_LIBRARY_DEPFILES = $(addprefix $(DLL_DIR)/,$(CAMB_DEPFILES))
+
+define run_build_submake
+	+@if test -n "$(strip $(filter-out $(wildcard $(1)),$(1)))"; then \
+		echo "Bootstrapping $(2) with -j1 until dependency files are generated."; \
+		$(MAKE) -j1 -C $(2) $(MAKEOPT) -r -f $(SOURCE_DIR)/Makefile_main SOURCE_DIR=$(SOURCE_DIR) $(3); \
+	else \
+		$(MAKE) -C $(2) $(MAKEOPT) -r -f $(SOURCE_DIR)/Makefile_main SOURCE_DIR=$(SOURCE_DIR) $(3); \
+	fi
+endef
+
+
 F90WFLAGS     = -Waliasing -Wampersand -Wconversion -Wc-binding-type -Wintrinsics-std \
         -Wno-tabs -Wintrinsic-shadow -Wline-truncation -Wtarget-lifetime -Wreal-q-constant
 # -Wsurprising -Wunused
@@ -72,7 +99,6 @@ F90FLAGS      = $(FFLAGS)
 
 SF90FLAGS      = $(SFFLAGS) $(FFLAGS)
 
-HEALPIXLD     = -L$(HEALPIXDIR)/lib -lhealpix -L$(FITSDIR) -l$(FITSLIB)
 
 CAMBOBJ       = $(patsubst %,%.o,$(SOURCEFILES))
 
@@ -96,12 +122,40 @@ CAMB_DIR=$(EFTCAMB_DIR)/..
 include $(EFTCAMB_DIR)/eftcamb_build.make
 # EFTCAMB MOD END.
 
-FORUTILS_DIR ?= $(FORUTILSPATH)/$(OUTPUT_DIR)/
-python: FORUTILS_DIR=$(FORUTILSPATH)/$(DLL_DIR)/
+# EFTCAMB MOD START: build system
+# get the EFTCAMB directory:
+
+ifneq "$(wildcard ./eftcamb)" ""
+EFTCAMB_DIR ?= $(shell pwd)/eftcamb
+else
+ifneq "$(wildcard ../eftcamb)" ""
+EFTCAMB_DIR ?= $(shell pwd)/../eftcamb
+endif
+endif
+EFTCAMB_APPS=$(EFTCAMB_DIR)/../eftcamb_apps
+CAMB_DIR=$(EFTCAMB_DIR)/..
+#CAMB_DIR=$(abspath .)
+#EFTCAMB_DIR=$(abspath .)/eftcamb
+#EFTCAMB_APPS=$(abspath .)/eftcamb_apps
+
+# include EFTCAMB make file:
+include $(EFTCAMB_DIR)/eftcamb_build.make
+# EFTCAMB MOD END.
+
+FORUTILS_DIR ?= $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/forutils/$(notdir $(OUTPUT_DIR))/,$(FORUTILSPATH)/$(OUTPUT_DIR)/)
+python: FORUTILS_DIR=$(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/forutils/$(notdir $(DLL_DIR))/,$(FORUTILSPATH)/$(DLL_DIR)/)
 
 
+# EFTCAMB MOD START: link BLAS/LAPACK
 LIBLINK = -L"$(FORUTILS_DIR)" -lforutils $(BLASFLAG) $(LAPACK_FLAG)
+# original code:
+#LIBLINK = -L"$(FORUTILS_DIR)" -lforutils
+# EFTCAMB MOD END.
 
+
+ifneq ($(FISHER),)
+LIBLINK += $(FISHER_LINK)
+endif
 
 
 ## CosmoRec
@@ -123,7 +177,9 @@ camb: libhyrec.a
 python: libhyrec.a
 endif
 
+# EFTCAMB MOD START: the included EFTCAMB make file defines targets, keep camb as the default goal
 .DEFAULT_GOAL := camb
+# EFTCAMB MOD END.
 default: camb
 
 all: camb python libcamb
@@ -142,23 +198,25 @@ compiler.ver:
 	@rm -f *.d
 
 camb: libforutils directories
-	@$(MAKE) -C $(OUTPUT_DIR) $(MAKEOPT) -r -f ../Makefile_main $(CAMBLIB) ../camb
+	$(call run_build_submake,$(OUTPUT_DRIVER_DEPFILES),$(OUTPUT_DIR),$(CAMBLIB) $(SOURCE_DIR)/camb)
 
 libcamb: libforutils directories
-	@$(MAKE) -C $(OUTPUT_DIR) $(MAKEOPT) -r -f ../Makefile_main $(CAMBLIB)
+	$(call run_build_submake,$(OUTPUT_LIBRARY_DEPFILES),$(OUTPUT_DIR),$(CAMBLIB))
 
 python: libforutils_so directories_so
-	@$(MAKE) -C $(DLL_DIR) $(MAKEOPT) -r -f ../Makefile_main camblib.so F90FLAGS="$(SF90FLAGS)" OUTPUT_DIR=$(DLL_DIR)
+	$(call run_build_submake,$(DLL_LIBRARY_DEPFILES),$(DLL_DIR),camblib.so F90FLAGS="$(SF90FLAGS)" OUTPUT_DIR=$(DLL_DIR))
+	@mkdir -p $(PYCAMB_OUTPUT_DIR)
+	cp $(DLL_DIR)/camblib.so $(PYCAMB_OUTPUT_DIR)
 
-../camb: $(CAMBLIB) $(DRIVER).o | silent
-	@$(MAKE) -C .. $(MAKEOPT) -f Makefile_main camb_exe
+$(SOURCE_DIR)/camb: $(CAMBLIB) $(DRIVER).o | silent
+	+@$(MAKE) -C $(SOURCE_DIR) $(MAKEOPT) -f Makefile_main camb_exe
 
 camb_exe:
 	$(F90C) $(F90FLAGS) $(MODOUT) $(IFLAG)$(OUTPUT_DIR)/ $(IFLAG)"$(FORUTILS_DIR)" \
 		$(OUTPUT_DIR)/$(DRIVER).o $(OUTPUT_DIR)/$(CAMBLIB) $(F90CRLINK) $(LIBLINK) -o camb
 
 camblib.so: $(CAMBOBJ)
-	@$(MAKE) -C .. $(MAKEOPT) -f Makefile_main $(DLL_DIR)/camblib.so
+	+@$(MAKE) -C $(SOURCE_DIR) $(MAKEOPT) -f Makefile_main $(DLL_DIR)/camblib.so
 
 # EFTCAMB MOD START: add EFTCAMB files to CAMB library
 libcambobj:
@@ -169,17 +227,12 @@ libcambobj:
 $(DLL_DIR)/camblib.so: libcambobj
 	$(F90C) $(SF90FLAGS) $(SMODOUT) $(IFLAG)$(DLL_DIR)/ $(IFLAG)"$(FORUTILS_DIR)"  \
 		$(LIBCAMBOBJ) $(F90CRLINK) $(LIBLINK) -o $(DLL_DIR)/camblib.so
-	cp $(DLL_DIR)/camblib.so $(PYCAMB_OUTPUT_DIR)
 
 $(CAMBLIB): $(CAMBOBJ)
 	$(AR) -r $@ $(CAMBOBJ)
 
-camb_fits: libforutils directories writefits.f90 $(CAMBOBJ) $(DRIVER).o
-	$(F90C) $(F90FLAGS) -I$(HEALPIXDIR)/include $(CAMBOBJ) writefits.f90 $(DRIVER).o \
-		$(F90CRLINK) $(LIBLINK) $(HEALPIXLD) -DWRITE_FITS -o $@
-
 #../Makefile ../Makefile_main
-%.o: ../%.f90 compiler.ver
+%.o: $(SOURCE_DIR)/%.f90 compiler.ver
 	$(F90C) $(F90FLAGS) $(IFLAG)"$(FORUTILS_DIR)" -c $< -o $*.o
 
 directories:
@@ -189,17 +242,21 @@ directories_so:
 	@mkdir -p $(DLL_DIR)
 
 libforutils_so:
-	@cd "$(FORUTILSPATH)" && \
-	$(MAKE) $(MAKEOPT) $(DLL_DIR)
+	+@$(MAKE) -C "$(FORUTILSPATH)" $(MAKEOPT) $(notdir $(DLL_DIR))
 
 libforutils:
-	@cd "$(FORUTILSPATH)" && \
-	$(MAKE) $(MAKEOPT) $(OUTPUT_DIR)
+	+@$(MAKE) -C "$(FORUTILSPATH)" $(MAKEOPT) $(notdir $(OUTPUT_DIR))
 
 
+ifneq ($(CAMB_BUILD_DIR),)
+CAMB_BUILD_OUTPUT_DIRS = $(addprefix $(CAMB_BUILD_DIR)/camb/,Release Debug Releaselib Debuglib)
+clean:
+	-rm -f -- $(foreach dir,$(CAMB_BUILD_OUTPUT_DIRS),"$(dir)"/*.o "$(dir)"/*.a "$(dir)"/*.so "$(dir)"/*.d "$(dir)"/*.mod "$(dir)"/*.optrpt "$(dir)"/compiler.ver "$(dir)"/core)
+else
 clean:
 	-rm -f *.o *.a *.d core *.mod *.optrpt
 	-rm -rf Release* Debug* WinDLL*
+endif
 
 delete:
 	rm -f camb
@@ -207,13 +264,13 @@ delete:
 
 ## CosmoRec make parts
 cleanCR:
-	cd $(COSMOREC_PATH); make tidy;
+	+@$(MAKE) -C $(COSMOREC_PATH) $(MAKEOPT) tidy
 
 libCosmoRec.a:
-	cd $(COSMOREC_PATH); make lib;
+	+@$(MAKE) -C $(COSMOREC_PATH) $(MAKEOPT) lib
 
 libhyrec.a:
-	cd $(HYREC_PATH); make libhyrec.a;
+	+@$(MAKE) -C $(HYREC_PATH) $(MAKEOPT) libhyrec.a
 
 silent:
 	@:

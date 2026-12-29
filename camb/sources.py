@@ -1,6 +1,7 @@
 from ctypes import POINTER, byref, c_double, c_int
 
-from .baseconfig import F2003Class, fortran_class, np, numpy_1d, numpy_1d_or_null, numpy_2d
+from . import constants
+from .baseconfig import CAMBValueError, F2003Class, fortran_class, np, numpy_1d, numpy_1d_or_null, numpy_2d
 
 
 class SourceWindow(F2003Class):
@@ -11,14 +12,17 @@ class SourceWindow(F2003Class):
     Note that source windows can currently only be used in flat models.
     """
 
-    _fields_ = [
+    _fields_ = (
         ("source_type", c_int, {"names": ["21cm", "counts", "lensing"], "start": 1}),
         ("bias", c_double),
         ("dlog10Ndm", c_double),
-    ]
+    )
 
     _fortran_class_module_ = "SourceWindows"
     _fortran_class_name_ = "TSourceWindow"
+
+    def write_ini(self, state, index: int) -> None:
+        raise CAMBValueError(f"write_ini does not support source window class {self.__class__.__name__}")
 
 
 @fortran_class
@@ -27,9 +31,23 @@ class GaussianSourceWindow(SourceWindow):
     A Gaussian W(z) source window function.
     """
 
-    _fields_ = [("redshift", c_double), ("sigma", c_double)]
+    _fields_ = (
+        ("redshift", c_double),
+        ("sigma", c_double),
+    )
 
     _fortran_class_name_ = "TGaussianSourceWindow"
+
+    def write_ini(self, state, index: int) -> None:
+        state.set(f"redshift({index})", self.redshift)
+        state.set(f"redshift_kind({index})", self.source_type)
+        if self.source_type == "21cm":
+            state.set(f"redshift_sigma_Mhz({index})", self.sigma * constants.f_21cm / 1e6)
+        else:
+            state.set(f"redshift_sigma({index})", self.sigma)
+        if self.source_type == "counts":
+            state.set(f"redshift_bias({index})", self.bias)
+            state.set(f"redshift_dlog10Ndm({index})", self.dlog10Ndm)
 
 
 @fortran_class
@@ -40,10 +58,10 @@ class SplinedSourceWindow(SourceWindow):
 
     _fortran_class_name_ = "TSplinedSourceWindow"
 
-    _methods_ = [
+    _methods_ = (
         ("SetTable", [POINTER(c_int), numpy_1d, numpy_1d, numpy_1d_or_null]),
         ("SetTable2DBias", [POINTER(c_int), POINTER(c_int), numpy_1d, numpy_1d, numpy_1d, numpy_2d]),
-    ]
+    )
 
     def __init__(self, **kwargs):
         z = kwargs.pop("z", None)
@@ -83,6 +101,7 @@ class SplinedSourceWindow(SourceWindow):
                 raise ValueError("bias array must be same size as the redshift array")
         if bias_kz is not None:
             k = np.ascontiguousarray(k_bias, dtype=np.float64)
+            bias_kz = np.ascontiguousarray(bias_kz, dtype=np.float64)
             if bias_kz.shape[0] != len(k) or bias_kz.shape[1] != len(z):
                 raise ValueError("Bias array does not match shape of k,z arrays")
             self.f_SetTable2DBias(byref(c_int(len(z))), byref(c_int(len(k))), z, k, W, bias_kz)

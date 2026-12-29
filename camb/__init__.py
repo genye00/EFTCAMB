@@ -8,13 +8,20 @@ Computational modules are wrapped Fortran 2003, but can be used entirely from Py
 __author__ = "Antony Lewis"
 __contact__ = "antony at cosmologist dot info"
 __url__ = "https://camb.readthedocs.io"
-__version__ = "1.6.5"
+__version__ = "2.0.5"
 
 from . import baseconfig
 
 baseconfig.check_fortran_version(__version__)
 from . import dark_energy, initialpower, model, nonlinear, reionization
-from ._config import config
+from ._config import (
+    config,
+    lensing_method_curv_corr,
+    lensing_method_curv_corr_full,
+    lensing_method_flat_corr,
+    lensing_method_harmonic,
+    lensing_method_optimized,
+)
 from .baseconfig import (
     Array1D,
     CAMBError,
@@ -37,11 +44,12 @@ from .camb import (
     set_feedback_level,
     set_params,
     set_params_cosmomc,
+    write_ini,
 )
 from .dark_energy import DarkEnergyFluid, DarkEnergyPPF
 from .initialpower import InitialPowerLaw, SplinedInitialPower
 from .mathutils import threej
 from .model import CAMBparams, TransferParams
-from .nonlinear import Halofit
+from .nonlinear import Halofit, SPkNonLinear
 from .reionization import ExpReionization, TanhReionization
 from .results import CAMBdata, ClTransferData, MatterTransferData
