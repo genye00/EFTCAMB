@@ -122,26 +122,6 @@ CAMB_DIR=$(EFTCAMB_DIR)/..
 include $(EFTCAMB_DIR)/eftcamb_build.make
 # EFTCAMB MOD END.
 
-# EFTCAMB MOD START: build system
-# get the EFTCAMB directory:
-
-ifneq "$(wildcard ./eftcamb)" ""
-EFTCAMB_DIR ?= $(shell pwd)/eftcamb
-else
-ifneq "$(wildcard ../eftcamb)" ""
-EFTCAMB_DIR ?= $(shell pwd)/../eftcamb
-endif
-endif
-EFTCAMB_APPS=$(EFTCAMB_DIR)/../eftcamb_apps
-CAMB_DIR=$(EFTCAMB_DIR)/..
-#CAMB_DIR=$(abspath .)
-#EFTCAMB_DIR=$(abspath .)/eftcamb
-#EFTCAMB_APPS=$(abspath .)/eftcamb_apps
-
-# include EFTCAMB make file:
-include $(EFTCAMB_DIR)/eftcamb_build.make
-# EFTCAMB MOD END.
-
 FORUTILS_DIR ?= $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/forutils/$(notdir $(OUTPUT_DIR))/,$(FORUTILSPATH)/$(OUTPUT_DIR)/)
 python: FORUTILS_DIR=$(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/forutils/$(notdir $(DLL_DIR))/,$(FORUTILSPATH)/$(DLL_DIR)/)
 
