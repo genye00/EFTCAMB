@@ -152,6 +152,7 @@
     ! read model selection flags:
     self%OLLambdamodel = Ini%Read_Int('OLLambdamodel', 0)
     self%OLOmegamodel = Ini%Read_Int('OLOmegamodel', 0)
+    self%OLGamma1FromCs2   = Ini%Read_Logical('OLGamma1FromCs2', .false.)
     if (self%OLGamma1FromCs2) then
         self%OLCs2model        = Ini%Read_Int('OLCs2model', 0)
     else
